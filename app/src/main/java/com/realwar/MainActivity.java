@@ -24,7 +24,7 @@ public class MainActivity extends Activity {
         glView = new GLSurfaceView(this);
         glView.setEGLContextClientVersion(3);
         glView.setEGLConfigChooser(8, 8, 8, 8, 24, 0);
-        glView.setRenderer(new GameRenderer(input));
+        glView.setRenderer(new GameRenderer(getApplicationContext(), input));
         glView.setRenderMode(GLSurfaceView.RENDERMODE_CONTINUOUSLY);
 
         FrameLayout root = new FrameLayout(this);
