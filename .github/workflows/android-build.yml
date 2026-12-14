@@ -6,11 +6,30 @@ on:
   pull_request:
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
+      # Если в корень репозитория загружен project.zip, он распаковывается и коммитится.
+      - name: Unpack project.zip (if present)
+        run: |
+          if [ -f project.zip ]; then
+            for p in app/src/main/assets app/src/main/assets/textures; do
+              if [ -f "$p" ]; then rm "$p"; fi
+            done
+            unzip -o project.zip -d .
+            rm project.zip
+            git config user.name "github-actions"
+            git config user.email "actions@users.noreply.github.com"
+            git add -A
+            git commit -m "Unpack project files" || true
+            git push || true
+          fi
 
       - uses: actions/setup-java@v4
         with:
