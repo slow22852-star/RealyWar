@@ -1,0 +1,49 @@
+package com.realwar.damage;
+
+/** Простая модель объёма крови: мгновенная потеря при попадании + постоянное кровотечение. */
+public final class BloodModel {
+    public static final float TOTAL = 5000f;
+
+    public float blood = TOTAL;
+    public float bleedRate = 0f;
+    public final int[] hits = new int[HitZone.values().length];
+    public HitZone last = null;
+
+    public void hit(HitZone z) {
+        hits[z.ordinal()]++;
+        last = z;
+        blood = Math.max(0f, blood - z.instantMl);
+        bleedRate += z.bleedMlSec;
+    }
+
+    public void update(float dt) {
+        if (bleedRate > 0f && blood > 0f) blood = Math.max(0f, blood - bleedRate * dt);
+    }
+
+    public void reset() {
+        blood = TOTAL;
+        bleedRate = 0f;
+        last = null;
+        java.util.Arrays.fill(hits, 0);
+    }
+
+    /** Класс кровопотери 0..4 по доле потерянной крови. */
+    public int hemorrhageClass() {
+        float loss = (TOTAL - blood) / TOTAL;
+        if (loss < 0.001f) return 0;
+        if (loss < 0.15f) return 1;
+        if (loss < 0.30f) return 2;
+        if (loss < 0.40f) return 3;
+        return 4;
+    }
+
+    public String status() {
+        switch (hemorrhageClass()) {
+            case 0: return "Норма";
+            case 1: return "Класс I (лёгкая)";
+            case 2: return "Класс II (умеренная)";
+            case 3: return "Класс III (тяжёлая)";
+            default: return "Класс IV (критическая)";
+        }
+    }
+}

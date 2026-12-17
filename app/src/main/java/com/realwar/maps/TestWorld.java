@@ -1,6 +1,6 @@
 package com.realwar.maps;
 
-/** Стартовая сцена: укрытия, домики, дороги + простая коллизия. */
+/** Стартовая сцена: укрытия, домики, дороги и полигон INJURY TEST ZONE. */
 public final class TestWorld {
     public static final int NONE = -1, GRASS = 0, ASPHALT = 1, CONCRETE = 2, BRICK = 3;
 
@@ -13,21 +13,34 @@ public final class TestWorld {
             {-6, -4, 0.5f, 0.9f, 4, 0, 0, 0, BRICK, 0},
             {-10, 6, 2, 1, 6, 0, 0, 0, BRICK, 0},
             {3, 10, 1.5f, 1.5f, 1.5f, 0.30f, 0.40f, 0.30f, NONE, 0},
-            // здание
             {9, 4, 4, 3, 4, 0, 0, 0, BRICK, 0},
             {9, 4, 4.4f, 0.3f, 4.4f, 0, 0, 0, CONCRETE, 3},
-            // домик 1 (кирпич)
             {-20, -12, 6, 3, 5, 0, 0, 0, BRICK, 0},
             {-20, -12, 6.5f, 0.3f, 5.5f, 0, 0, 0, CONCRETE, 3},
-            // домик 2 (бетон)
             {12, -24, 7, 3, 5, 0, 0, 0, CONCRETE, 0},
             {12, -24, 7.5f, 0.3f, 5.5f, 0, 0, 0, BRICK, 3},
+            // полигон: задняя стена и боковые валы
+            {0, -97, 40, 6, 2, 0, 0, 0, CONCRETE, 0},
+            {-19, -62, 2, 3, 70, 0, 0, 0, CONCRETE, 0},
+            {19, -62, 2, 3, 70, 0, 0, 0, CONCRETE, 0},
+            // стол у линии огня
+            {0, -33.5f, 3, 0.9f, 0.8f, 0.35f, 0.30f, 0.22f, NONE, 0},
     };
 
-    /** Дороги: cx, cz, sx, sz (без коллизии) */
-    public final float[][] roads = {
-            {18, 0, 6, 150},
-            {0, 22, 150, 6},
+    /** Плоские площадки без коллизии: cx, cz, sx, sz, материал, r, g, b, y-верх */
+    public final float[][] pads = {
+            {18, 0, 6, 150, ASPHALT, 0.2f, 0.2f, 0.2f, 0.04f},
+            {0, 22, 150, 6, ASPHALT, 0.2f, 0.2f, 0.2f, 0.04f},
+            {0, -64, 36, 68, CONCRETE, 0.5f, 0.5f, 0.5f, 0.06f},      // плита полигона
+            {0, -31.0f, 36, 0.25f, NONE, 0.95f, 0.80f, 0.10f, 0.08f}, // линия огня
+    };
+
+    /** Манекены: x, z, yaw (PI = лицом к стрелку, 0 = спиной, PI/2 = боком). */
+    public final float[][] mannequins = {
+            {-9, -42, (float) Math.PI}, {0, -42, (float) Math.PI}, {9, -42, (float) Math.PI},
+            {-5, -56, (float) Math.PI}, {5, -56, (float) Math.PI}, {-13, -56, (float) (Math.PI / 2)},
+            {-9, -72, 0f}, {0, -72, (float) Math.PI}, {9, -72, (float) (-Math.PI / 2)},
+            {0, -86, (float) Math.PI},
     };
 
     /** Выталкивает круг радиуса r (xz) из всех коробок. pos[0], pos[1] = x, z. */
@@ -51,5 +64,36 @@ public final class TestWorld {
                 }
             }
         }
+    }
+
+    /** Луч против мира (коробки и земля). Возвращает расстояние или -1. */
+    public float raycast(float ox, float oy, float oz, float dx, float dy, float dz, float maxT) {
+        float best = -1f;
+        if (dy < -1e-6f) {
+            float t = -oy / dy;
+            if (t > 0 && t <= maxT) best = t;
+        }
+        float[] o = {ox, oy, oz}, d = {dx, dy, dz};
+        float[] mn = new float[3], mx = new float[3];
+        for (float[] b : boxes) {
+            mn[0] = b[0] - b[2] / 2f; mx[0] = b[0] + b[2] / 2f;
+            mn[1] = b[9];             mx[1] = b[9] + b[3];
+            mn[2] = b[1] - b[4] / 2f; mx[2] = b[1] + b[4] / 2f;
+            float t0 = 0f, t1 = maxT;
+            boolean ok = true;
+            for (int i = 0; i < 3 && ok; i++) {
+                if (Math.abs(d[i]) < 1e-8f) {
+                    if (o[i] < mn[i] || o[i] > mx[i]) ok = false;
+                } else {
+                    float ta = (mn[i] - o[i]) / d[i], tb = (mx[i] - o[i]) / d[i];
+                    if (ta > tb) { float tmp = ta; ta = tb; tb = tmp; }
+                    t0 = Math.max(t0, ta);
+                    t1 = Math.min(t1, tb);
+                    if (t0 > t1) ok = false;
+                }
+            }
+            if (ok && t0 > 0 && (best < 0 || t0 < best)) best = t0;
+        }
+        return best;
     }
 }

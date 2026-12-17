@@ -3,10 +3,10 @@ package com.realwar.player;
 import com.realwar.maps.TestWorld;
 
 public final class Player {
-    public static final float WALK_SPEED = 3.5f;
+    public static final float WALK_SPEED = 4.0f;
     public static final float RADIUS = 0.4f;
 
-    public float x = 0, z = 6;
+    public float x = 0, z = -28;
     public float yaw = 0;      // радианы; вперёд = (sin yaw, 0, -cos yaw)
     public float pitch = 0;
     public float walkPhase = 0;
