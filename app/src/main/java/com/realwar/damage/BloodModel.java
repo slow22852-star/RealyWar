@@ -3,6 +3,8 @@ package com.realwar.damage;
 /** Простая модель объёма крови: мгновенная потеря при попадании + постоянное кровотечение. */
 public final class BloodModel {
     public static final float TOTAL = 5000f;
+    /** Ниже этого объёма крови персонаж теряет боеспособность. */
+    public static final float INCAPACITATED = 3000f;
 
     public float blood = TOTAL;
     public float bleedRate = 0f;
@@ -37,7 +39,11 @@ public final class BloodModel {
         return 4;
     }
 
+    public boolean incapacitated() { return blood <= INCAPACITATED; }
+
     public String status() {
+        if (blood <= 0f) return "Кровь исчерпана";
+        if (incapacitated()) return "Потеря боеспособности";
         switch (hemorrhageClass()) {
             case 0: return "Норма";
             case 1: return "Класс I (лёгкая)";

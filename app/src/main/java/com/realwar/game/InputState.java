@@ -8,6 +8,9 @@ public final class InputState {
     public volatile float sensitivity = 0.004f;
     public volatile boolean fire = false;
     public volatile boolean resetRequest = false;
+    public volatile boolean ads = false;
+    public volatile boolean reloadRequest = false;
+    public volatile boolean reactions = true;
     public volatile String hud = "";
     public volatile long hitUntilMs = 0;
 

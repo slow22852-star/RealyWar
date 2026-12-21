@@ -31,8 +31,8 @@ public final class TestWorld {
     public final float[][] pads = {
             {18, 0, 6, 150, ASPHALT, 0.2f, 0.2f, 0.2f, 0.04f},
             {0, 22, 150, 6, ASPHALT, 0.2f, 0.2f, 0.2f, 0.04f},
-            {0, -64, 36, 68, CONCRETE, 0.5f, 0.5f, 0.5f, 0.06f},      // плита полигона
-            {0, -31.0f, 36, 0.25f, NONE, 0.95f, 0.80f, 0.10f, 0.08f}, // линия огня
+            {0, -64, 36, 68, CONCRETE, 0.5f, 0.5f, 0.5f, 0.02f},      // плита полигона
+            {0, -31.0f, 36, 0.25f, NONE, 0.95f, 0.80f, 0.10f, 0.03f}, // линия огня
     };
 
     /** Манекены: x, z, yaw (PI = лицом к стрелку, 0 = спиной, PI/2 = боком). */
@@ -70,7 +70,7 @@ public final class TestWorld {
     public float raycast(float ox, float oy, float oz, float dx, float dy, float dz, float maxT) {
         float best = -1f;
         if (dy < -1e-6f) {
-            float t = -oy / dy;
+            float t = (0.02f - oy) / dy;
             if (t > 0 && t <= maxT) best = t;
         }
         float[] o = {ox, oy, oz}, d = {dx, dy, dz};

@@ -75,6 +75,24 @@ public final class Mesh {
         return new Mesh(v, idx);
     }
 
+    /** Плоский диск радиуса 1 в плоскости XZ, нормаль вверх. */
+    public static Mesh disc() {
+        int seg = 28;
+        float[] v = new float[(seg + 1) * 6];
+        short[] idx = new short[seg * 3];
+        v[1] = 0; v[4] = 1;
+        for (int i = 0; i < seg; i++) {
+            double a = Math.PI * 2 * i / seg;
+            int o = (i + 1) * 6;
+            v[o] = (float) Math.cos(a); v[o + 1] = 0; v[o + 2] = (float) -Math.sin(a);
+            v[o + 3] = 0; v[o + 4] = 1; v[o + 5] = 0;
+            idx[i * 3] = 0;
+            idx[i * 3 + 1] = (short) (i + 1);
+            idx[i * 3 + 2] = (short) (((i + 1) % seg) + 1);
+        }
+        return new Mesh(v, idx);
+    }
+
     public void draw() {
         GLES30.glBindVertexArray(vao);
         GLES30.glDrawElements(GLES30.GL_TRIANGLES, count, GLES30.GL_UNSIGNED_SHORT, 0);

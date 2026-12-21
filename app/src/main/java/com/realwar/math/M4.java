@@ -40,4 +40,16 @@ public final class M4 {
         m[o + 14] = tz;
         m[o + 15] = 1;
     }
+
+    /** Обратная матрица для жёсткого преобразования (поворот + перемещение). out != in. */
+    public static void invRigid(float[] out, int oo, float[] in, int io) {
+        for (int r = 0; r < 3; r++)
+            for (int c = 0; c < 3; c++) out[oo + c * 4 + r] = in[io + r * 4 + c];
+        float tx = in[io + 12], ty = in[io + 13], tz = in[io + 14];
+        out[oo + 12] = -(out[oo] * tx + out[oo + 4] * ty + out[oo + 8] * tz);
+        out[oo + 13] = -(out[oo + 1] * tx + out[oo + 5] * ty + out[oo + 9] * tz);
+        out[oo + 14] = -(out[oo + 2] * tx + out[oo + 6] * ty + out[oo + 10] * tz);
+        out[oo + 3] = out[oo + 7] = out[oo + 11] = 0;
+        out[oo + 15] = 1;
+    }
 }
