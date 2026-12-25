@@ -1,21 +1,22 @@
 package com.realwar.damage;
 
-/** Простая модель объёма крови: мгновенная потеря при попадании + постоянное кровотечение. */
+/** Объём крови. Потеря: мгновенная при ранении + непрерывное кровотечение из ран (скорость задаёт манекен). */
 public final class BloodModel {
     public static final float TOTAL = 5000f;
     /** Ниже этого объёма крови персонаж теряет боеспособность. */
     public static final float INCAPACITATED = 3000f;
 
     public float blood = TOTAL;
-    public float bleedRate = 0f;
+    public float bleedRate = 0f;      // мл/с, считается из ран
+    public boolean fatal = false;     // смертельное ранение (голова, шея, близкий взрыв)
     public final int[] hits = new int[HitZone.values().length];
     public HitZone last = null;
 
-    public void hit(HitZone z) {
+    /** Регистрирует попадание: счётчик и мгновенная потеря. Кровотечение задают раны. */
+    public void register(HitZone z, float instantMl) {
         hits[z.ordinal()]++;
         last = z;
-        blood = Math.max(0f, blood - z.instantMl);
-        bleedRate += z.bleedMlSec;
+        blood = Math.max(0f, blood - instantMl);
     }
 
     public void update(float dt) {
@@ -25,11 +26,11 @@ public final class BloodModel {
     public void reset() {
         blood = TOTAL;
         bleedRate = 0f;
+        fatal = false;
         last = null;
         java.util.Arrays.fill(hits, 0);
     }
 
-    /** Класс кровопотери 0..4 по доле потерянной крови. */
     public int hemorrhageClass() {
         float loss = (TOTAL - blood) / TOTAL;
         if (loss < 0.001f) return 0;
@@ -39,10 +40,11 @@ public final class BloodModel {
         return 4;
     }
 
-    public boolean incapacitated() { return blood <= INCAPACITATED; }
+    public boolean incapacitated() { return fatal || blood <= INCAPACITATED; }
 
     public String status() {
         if (blood <= 0f) return "Кровь исчерпана";
+        if (fatal) return "Смертельное ранение";
         if (incapacitated()) return "Потеря боеспособности";
         switch (hemorrhageClass()) {
             case 0: return "Норма";

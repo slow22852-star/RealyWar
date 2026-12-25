@@ -96,4 +96,16 @@ public final class TestWorld {
         }
         return best;
     }
+
+    /** Попадает ли сфера радиуса r в любую коробку мира. */
+    public boolean solidAt(float px, float py, float pz, float r) {
+        for (float[] b : boxes) {
+            float nx = Math.max(b[0] - b[2] / 2f, Math.min(px, b[0] + b[2] / 2f));
+            float ny = Math.max(b[9], Math.min(py, b[9] + b[3]));
+            float nz = Math.max(b[1] - b[4] / 2f, Math.min(pz, b[1] + b[4] / 2f));
+            float dx = px - nx, dy = py - ny, dz = pz - nz;
+            if (dx * dx + dy * dy + dz * dz < r * r) return true;
+        }
+        return false;
+    }
 }

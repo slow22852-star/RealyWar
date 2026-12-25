@@ -3,27 +3,51 @@ package com.realwar.damage;
 import com.realwar.anim.Animator;
 import com.realwar.anim.RwModel;
 
-/** Манекен: стоит, реагирует на попадания анимациями, истекает кровью, падает при потере боеспособности. */
+import java.util.Random;
+
+/**
+ * Манекен с живой реакцией: раны кровоточат из места попадания (клот со временем), конечности
+ * ведут к падению на колено/сидя и корчам, смертельные зоны роняют сразу, взрыв отбрасывает и ранит осколками.
+ * Расчленения нет: только раны, отбрасывание и падение.
+ */
 public final class Mannequin {
-    public static final int IDLE = 0, HIT = 1, DOWN = 2;
-    public static final int MAX_WOUNDS = 10;
+    public static final int IDLE = 0, HIT = 1, SIT = 2, DOWN = 3, FLYING = 4, RECOVER = 5;
+    public static final int MAX_WOUNDS = 24;
+    public static final float GROUND = 0.02f;
 
     public final int id;
-    public final float x, z, yaw;       // yaw: вперёд = (sin yaw, 0, -cos yaw)
-    public final float cosT, sinT;      // поворот модели вокруг Y: theta = PI - yaw
+    public float x, y = GROUND, z;
+    public final float yaw;
+    public final float cosT, sinT;
     public final BloodModel blood = new BloodModel();
     public final Animator anim;
     private final RwModel model;
 
     public int state = IDLE;
-    public boolean fell = false;        // флаг: упал в этом кадре (для звука), сбрасывает читающий
-    public float puddle = 0f;           // радиус лужи
-    public float dripAcc = 0f;
-    private float burst = 0f, burstTimer = 0f;
+    public boolean fell = false;          // упал (для звука)
+    public float puddle = 0f;
+    public boolean legWound = false;
+    private boolean sitting = false;
 
+    // раны
     public final int[] woundBone = new int[MAX_WOUNDS];
     public final float[] woundLocal = new float[MAX_WOUNDS * 3];
-    public int woundCount = 0, woundNext = 0, dripNext = 0;
+    public final float[] woundRate = new float[MAX_WOUNDS];
+    public final boolean[] woundArterial = new boolean[MAX_WOUNDS];
+    public final float[] woundAcc = new float[MAX_WOUNDS];
+    public int woundCount = 0, woundNext = 0;
+    public float dripAcc = 0f;
+    public int dripNext = 0;
+
+    private float vx, vy, vz;
+    private float stateTime = 0f, writheTimer = 0f, getUpTimer = -1f;
+    private float burst = 0f, burstTimer = 0f;
+    private final Random rnd;
+
+    // точки осколочных ранений: кость, зона, вес
+    private final int[] fragBone;
+    private final HitZone[] fragZone;
+    private final float[] fragW;
 
     public Mannequin(int id, float x, float z, float yaw, RwModel model) {
         this.id = id;
@@ -34,32 +58,49 @@ public final class Mannequin {
         this.cosT = (float) Math.cos(theta);
         this.sinT = (float) Math.sin(theta);
         this.model = model;
+        this.rnd = new Random(id * 7919L);
         this.anim = new Animator(model);
         anim.play(model.clip("Idle_Loop"), 0f, true);
-        anim.update(id * 0.37f); // разная фаза дыхания
+        anim.update(id * 0.37f);
         anim.evaluate();
+
+        String[] fb = {"pelvis", "spine_02", "spine_03", "thigh_l", "thigh_r", "calf_l", "calf_r", "upperarm_l", "upperarm_r",
+                "lowerarm_l", "lowerarm_r", "Head", "neck_01"};
+        HitZone[] fz = {HitZone.ABDOMEN, HitZone.CHEST, HitZone.CHEST, HitZone.L_LEG, HitZone.R_LEG, HitZone.L_LEG, HitZone.R_LEG,
+                HitZone.L_ARM, HitZone.R_ARM, HitZone.L_ARM, HitZone.R_ARM, HitZone.HEAD, HitZone.NECK};
+        float[] fw = {1.2f, 1.2f, 1.2f, 1.4f, 1.4f, 1.6f, 1.6f, 0.9f, 0.9f, 0.9f, 0.9f, 0.12f, 0.05f};
+        fragBone = new int[fb.length];
+        for (int i = 0; i < fb.length; i++) fragBone[i] = model.bone(fb[i]);
+        fragZone = fz;
+        fragW = fw;
     }
 
-    /** Попадание: считает кровь, запоминает рану и (если включено) запускает реакцию. */
-    public void hit(HitZone zone, int bone, float lx, float ly, float lz, boolean reactions) {
-        blood.hit(zone);
+    private void addWound(int bone, float lx, float ly, float lz, float rate, boolean art) {
         woundBone[woundNext] = bone;
-        woundLocal[woundNext * 3] = lx;
-        woundLocal[woundNext * 3 + 1] = ly;
-        woundLocal[woundNext * 3 + 2] = lz;
+        woundLocal[woundNext * 3] = lx; woundLocal[woundNext * 3 + 1] = ly; woundLocal[woundNext * 3 + 2] = lz;
+        woundRate[woundNext] = rate;
+        woundArterial[woundNext] = art;
+        woundAcc[woundNext] = 0f;
         woundNext = (woundNext + 1) % MAX_WOUNDS;
         if (woundCount < MAX_WOUNDS) woundCount++;
+    }
 
-        if (!reactions || state == DOWN) return;
+    /** Пуля. sev: множитель тяжести раны (бедро опаснее голени). */
+    public void hit(HitZone zone, int bone, float lx, float ly, float lz, float sev, boolean reactions) {
+        blood.register(zone, zone.instantMl);
+        boolean art = zone == HitZone.HEAD || zone == HitZone.NECK || sev >= 2f;
+        addWound(bone, lx, ly, lz, zone.bleedMlSec * sev, art);
+        if (zone == HitZone.L_LEG || zone == HitZone.R_LEG) legWound = true;
+        if (zone == HitZone.HEAD || zone == HitZone.NECK) blood.fatal = true;
+        if (!reactions || state == DOWN || state == FLYING) return;
+
+        if (blood.fatal) { goDown(0.05f); return; }
         burst += 1f;
         burstTimer = 0.8f;
         String clip;
-        if (burst >= 6f) {
-            clip = "Hit_Knockback";
-            burst = 0f;
-        } else {
+        if (burst >= 6f) { clip = "Hit_Knockback"; burst = 0f; }
+        else {
             switch (zone) {
-                case HEAD: case NECK: clip = "Hit_Head"; break;
                 case CHEST: case BACK: clip = "Hit_Chest"; break;
                 case L_ARM: clip = "Hit_Shoulder_L"; break;
                 case R_ARM: clip = "Hit_Shoulder_R"; break;
@@ -68,23 +109,133 @@ public final class Mannequin {
         }
         anim.play(model.clip(clip), 0.05f, true);
         state = HIT;
+        stateTime = 0f;
+    }
+
+    private void goDown(float fade) {
+        state = DOWN;
+        fell = true;
+        stateTime = 0f;
+        anim.play(model.clip(blood.last == HitZone.BACK ? "Death02" : "Death01"), fade, true);
+    }
+
+    private void goSit() {
+        sitting = true;
+        state = SIT;
+        stateTime = 0f;
+        writheTimer = 1.0f + rnd.nextFloat();
+        anim.play(model.clip("GroundSit_Idle_Loop"), 0.35f, true);
+    }
+
+    private void goIdle() {
+        sitting = false;
+        state = IDLE;
+        anim.play(model.clip("Idle_Loop"), 0.3f, false);
+    }
+
+    /** Взрыв: отбрасывание по расстоянию и укрытию + осколочные раны. Возвращает число ран. */
+    public int applyBlast(float bx, float by, float bz, boolean shielded, boolean reactions) {
+        float dx = x - bx, dz = z - bz, dy = 1.1f - by;
+        float dh = (float) Math.sqrt(dx * dx + dz * dz);
+        float d = (float) Math.sqrt(dh * dh + dy * dy);
+        float shield = shielded ? 0.25f : 1f;
+        float frag = shield * Math.max(0f, 1f - d / 14f);
+        int n = (int) (frag * 14f * (0.6f + 0.8f * rnd.nextFloat()));
+        float totalW = 0f;
+        for (float w : fragW) totalW += w;
+        int wounds = 0, legFrags = 0;
+        for (int i = 0; i < n; i++) {
+            float r = rnd.nextFloat() * totalW;
+            int k = 0;
+            while (k < fragW.length - 1 && r > fragW[k]) { r -= fragW[k]; k++; }
+            HitZone zone = fragZone[k];
+            float inst = (25f + 70f * rnd.nextFloat()) * (0.5f + frag);
+            blood.register(zone, inst);
+            boolean art = (zone == HitZone.NECK) || (zone == HitZone.HEAD && rnd.nextFloat() < 0.5f);
+            addWound(fragBone[k], (rnd.nextFloat() - 0.5f) * 0.08f, (rnd.nextFloat() - 0.5f) * 0.12f, (rnd.nextFloat() - 0.5f) * 0.08f,
+                    (0.8f + 2.2f * rnd.nextFloat()) * (0.5f + frag), art);
+            if (zone == HitZone.L_LEG || zone == HitZone.R_LEG) legFrags++;
+            if (zone == HitZone.HEAD && rnd.nextFloat() < 0.35f) blood.fatal = true;
+            wounds++;
+        }
+        if (legFrags >= 3) legWound = true;
+        if (!shielded && d < 2.2f) { blood.fatal = true; blood.last = HitZone.CHEST; }
+        float v = 11f * Math.max(0f, 1f - d / 9f) * (shielded ? 0.3f : 1f);
+        if (reactions && state != FLYING && v > 1.2f) {
+            float inv = dh > 1e-3f ? 1f / dh : 0f;
+            vx = dx * inv * v; vz = dz * inv * v; vy = 2.2f + 0.3f * v;
+            // перед манекена в мире: (sin yaw, -cos yaw)
+            boolean fromFront = (vx * (float) Math.sin(yaw) + vz * -(float) Math.cos(yaw)) < 0;
+            anim.play(model.clip(fromFront ? "Hit_Knockback" : "Death02"), 0.05f, true);
+            state = FLYING;
+            stateTime = 0f;
+        } else if (reactions && state != DOWN && state != FLYING && wounds > 0) {
+            anim.play(model.clip("Hit_Stomach"), 0.05f, true);
+            state = HIT;
+            stateTime = 0f;
+        }
+        return wounds;
     }
 
     public void update(float dt, boolean reactions) {
+        // кровотечение: артериальные раны не сворачиваются, остальные постепенно затухают
+        float sum = 0f;
+        for (int i = 0; i < woundCount; i++) {
+            if (!woundArterial[i]) woundRate[i] *= (float) Math.exp(-dt / 120f);
+            sum += woundRate[i];
+        }
+        blood.bleedRate = sum;
         blood.update(dt);
         burstTimer -= dt;
         if (burstTimer <= 0f) burst = 0f;
+        stateTime += dt;
 
-        if (state == HIT && anim.finished()) {
-            anim.play(model.clip("Idle_Loop"), 0.2f, false);
-            state = IDLE;
+        switch (state) {
+            case HIT:
+                if (anim.finished()) {
+                    if (blood.incapacitated()) goDown(0.15f);
+                    else if (sitting || legWound || blood.blood <= 3600f) goSit();
+                    else goIdle();
+                }
+                break;
+            case SIT:
+                writheTimer -= dt;
+                if (writheTimer <= 0f && reactions) {
+                    // корчится: короткая реакция и обратно
+                    anim.play(model.clip(rnd.nextBoolean() ? "Hit_Stomach" : "Hit_Chest"), 0.2f, true);
+                    state = HIT;
+                    writheTimer = 2f + 2f * rnd.nextFloat();
+                }
+                if (getUpTimer > 0f) {
+                    getUpTimer -= dt;
+                    if (getUpTimer <= 0f) {
+                        anim.play(model.clip("Crouch_Idle_Loop"), 0.5f, true);
+                        state = RECOVER;
+                        stateTime = 0f;
+                    }
+                }
+                break;
+            case RECOVER:
+                if (stateTime > 1.3f) goIdle();
+                break;
+            case FLYING: {
+                vy -= 9.8f * dt;
+                x += vx * dt; z += vz * dt; y += vy * dt;
+                if (y <= GROUND) {
+                    y = GROUND;
+                    vx = vz = vy = 0f;
+                    fell = true;
+                    if (blood.incapacitated()) goDown(0.1f);
+                    else {
+                        goSit();
+                        if (blood.blood > 4300f) getUpTimer = 3f + 2f * rnd.nextFloat();
+                    }
+                }
+                break;
+            }
+            default: break;
         }
-        if (reactions && state != DOWN && blood.incapacitated()) {
-            state = DOWN;
-            fell = true;
-            String dc = blood.last == HitZone.BACK ? "Death02" : "Death01";
-            anim.play(model.clip(dc), 0.12f, true);
-        }
+        if (reactions && state != DOWN && state != FLYING && blood.incapacitated()) goDown(0.1f);
         anim.update(dt);
         anim.evaluate();
 
@@ -93,25 +244,24 @@ public final class Mannequin {
         puddle += (target - puddle) * Math.min(1f, dt * 1.5f);
     }
 
-    public void reset() {
+    public void reset(float x0, float z0) {
         blood.reset();
         state = IDLE;
         fell = false;
-        burst = 0f;
-        woundCount = 0;
-        woundNext = 0;
+        legWound = false; sitting = false;
+        burst = 0f; getUpTimer = -1f;
+        woundCount = 0; woundNext = 0;
         puddle = 0f;
+        x = x0; z = z0; y = GROUND; vx = vy = vz = 0f;
         anim.play(model.clip("Idle_Loop"), 0.3f, true);
     }
 
-    /** Точка в пространстве модели -> мировые координаты. */
     public void modelToWorld(float mx, float my, float mz, float[] out) {
         out[0] = mx * cosT + mz * sinT + x;
-        out[1] = my;
+        out[1] = my + y;
         out[2] = -mx * sinT + mz * cosT + z;
     }
 
-    /** Мировая позиция кости с локальным смещением. */
     public void boneToWorld(int bone, float lx, float ly, float lz, float[] out) {
         float[] w = anim.world;
         int o = bone * 16;

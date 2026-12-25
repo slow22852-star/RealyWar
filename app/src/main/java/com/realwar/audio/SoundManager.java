@@ -8,7 +8,7 @@ import android.media.SoundPool;
 import java.util.HashMap;
 import java.util.Map;
 
-/** Короткие звуковые эффекты через SoundPool. Если звук не загрузился, игра продолжает работать. */
+/** Звуковые эффекты через SoundPool, включая зацикленные с изменением скорости. */
 public final class SoundManager {
     private SoundPool pool;
     private final Map<String, Integer> ids = new HashMap<>();
@@ -19,15 +19,16 @@ public final class SoundManager {
                     .setUsage(AudioAttributes.USAGE_GAME)
                     .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
                     .build();
-            pool = new SoundPool.Builder().setMaxStreams(12).setAudioAttributes(aa).build();
-            String[] names = {"ak_shot", "dry_click", "reload", "hit", "fall", "step"};
+            pool = new SoundPool.Builder().setMaxStreams(14).setAudioAttributes(aa).build();
+            String[] names = {"ak_shot", "dry_click", "reload", "hit", "fall", "step",
+                    "explosion", "drone_loop", "nosignal", "beep"};
             for (String n : names) {
                 try {
                     AssetFileDescriptor afd = ctx.getAssets().openFd("sounds/" + n + ".wav");
                     ids.put(n, pool.load(afd, 1));
                     afd.close();
                 } catch (Exception e) {
-                    // этот звук пропускаем
+                    // пропускаем звук, игра работает дальше
                 }
             }
         } catch (Exception e) {
@@ -40,6 +41,24 @@ public final class SoundManager {
         Integer id = ids.get(name);
         if (id == null) return;
         pool.play(id, volume, volume, 1, 0, rate);
+    }
+
+    /** Запускает петлю, возвращает идентификатор потока (0 если не вышло). */
+    public int playLoop(String name, float volume, float rate) {
+        if (pool == null) return 0;
+        Integer id = ids.get(name);
+        if (id == null) return 0;
+        return pool.play(id, volume, volume, 2, -1, rate);
+    }
+
+    public void setLoop(int stream, float volume, float rate) {
+        if (pool == null || stream == 0) return;
+        pool.setVolume(stream, volume, volume);
+        pool.setRate(stream, Math.max(0.5f, Math.min(2.0f, rate)));
+    }
+
+    public void stop(int stream) {
+        if (pool != null && stream != 0) pool.stop(stream);
     }
 
     public void release() {

@@ -12,6 +12,7 @@ public final class HitScan {
         int a, b;           // кости
         float r;
         boolean torso, head;
+        float sev = 1f;       // тяжесть раны (бедро - артерия)
     }
 
     public static final class Hit {
@@ -19,6 +20,7 @@ public final class HitScan {
         public HitZone zone;
         public float t;
         public float px, py, pz;      // точка попадания, мировые координаты
+        public float sev = 1f;
         public int bone;              // ближайшая кость
         public float lx, ly, lz;      // точка в локальной системе кости
     }
@@ -61,6 +63,7 @@ public final class HitScan {
             add(arm, "lowerarm_" + s, "hand_" + s, 0.05f, false);
             add(arm, "hand_" + s, "middle_01_" + s, 0.045f, false);
             add(leg, "thigh_" + s, "calf_" + s, 0.09f, false);
+            caps.get(caps.size() - 1).sev = 2.5f;
             add(leg, "calf_" + s, "foot_" + s, 0.065f, false);
             add(leg, "foot_" + s, "ball_" + s, 0.055f, false);
         }
@@ -85,7 +88,7 @@ public final class HitScan {
         for (Mannequin m : ms) {
             float[] w = m.anim.world;
             float px = ox - m.x, pz = oz - m.z;
-            o[0] = px * m.cosT - pz * m.sinT; o[1] = oy; o[2] = px * m.sinT + pz * m.cosT;
+            o[0] = px * m.cosT - pz * m.sinT; o[1] = oy - m.y; o[2] = px * m.sinT + pz * m.cosT;
             d[0] = dx * m.cosT - dz * m.sinT; d[1] = dy; d[2] = dx * m.sinT + dz * m.cosT;
 
             // направление «вперёд» тела в текущей позе: (левое бедро - правое) x (таз -> грудь)
@@ -132,7 +135,8 @@ public final class HitScan {
                 if (best == null) best = new Hit();
                 best.m = m; best.zone = zone; best.t = t;
                 best.px = hx * m.cosT + hz * m.sinT + m.x;
-                best.py = hy;
+                best.py = hy + m.y;
+                best.sev = c.sev;
                 best.pz = -hx * m.sinT + hz * m.cosT + m.z;
                 best.bone = c.a;
                 int bo = c.a * 16;
