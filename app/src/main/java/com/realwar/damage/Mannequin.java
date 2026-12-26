@@ -27,7 +27,7 @@ public final class Mannequin {
     public boolean fell = false;          // упал (для звука)
     public float puddle = 0f;
     public boolean legWound = false;
-    private boolean sitting = false;
+    private boolean sitting = false, landed = false, sitEnter = false;
 
     // раны
     public final int[] woundBone = new int[MAX_WOUNDS];
@@ -35,6 +35,7 @@ public final class Mannequin {
     public final float[] woundRate = new float[MAX_WOUNDS];
     public final boolean[] woundArterial = new boolean[MAX_WOUNDS];
     public final float[] woundAcc = new float[MAX_WOUNDS];
+    public final float[] woundAge = new float[MAX_WOUNDS];
     public int woundCount = 0, woundNext = 0;
     public float dripAcc = 0f;
     public int dripNext = 0;
@@ -81,6 +82,7 @@ public final class Mannequin {
         woundRate[woundNext] = rate;
         woundArterial[woundNext] = art;
         woundAcc[woundNext] = 0f;
+        woundAge[woundNext] = 0f;
         woundNext = (woundNext + 1) % MAX_WOUNDS;
         if (woundCount < MAX_WOUNDS) woundCount++;
     }
@@ -112,19 +114,22 @@ public final class Mannequin {
         stateTime = 0f;
     }
 
+    /** Падение мешком: обмякшее тело, ускоренный провал и запаздывающие руки и голова. */
     private void goDown(float fade) {
         state = DOWN;
         fell = true;
         stateTime = 0f;
-        anim.play(model.clip(blood.last == HitZone.BACK ? "Death02" : "Death01"), fade, true);
+        sitting = false;
+        anim.playLimp(model.clip(blood.last == HitZone.BACK ? "Death02" : "Death01"), fade < 0.2f ? 0.42f : 0.55f);
     }
 
-    private void goSit() {
+    private void goSit(boolean enter) {
         sitting = true;
         state = SIT;
         stateTime = 0f;
-        writheTimer = 1.0f + rnd.nextFloat();
-        anim.play(model.clip("GroundSit_Idle_Loop"), 0.35f, true);
+        writheTimer = 1.4f + rnd.nextFloat();
+        sitEnter = enter;
+        anim.play(model.clip(enter ? "GroundSit_Enter" : "GroundSit_Idle_Loop"), enter ? 0.12f : 0.25f, true);
     }
 
     private void goIdle() {
@@ -165,8 +170,7 @@ public final class Mannequin {
             float inv = dh > 1e-3f ? 1f / dh : 0f;
             vx = dx * inv * v; vz = dz * inv * v; vy = 2.2f + 0.3f * v;
             // перед манекена в мире: (sin yaw, -cos yaw)
-            boolean fromFront = (vx * (float) Math.sin(yaw) + vz * -(float) Math.cos(yaw)) < 0;
-            anim.play(model.clip(fromFront ? "Hit_Knockback" : "Death02"), 0.05f, true);
+            anim.play(model.clip("LiftAir_Fall_Air_Loop"), 0.08f, true);
             state = FLYING;
             stateTime = 0f;
         } else if (reactions && state != DOWN && state != FLYING && wounds > 0) {
@@ -181,6 +185,7 @@ public final class Mannequin {
         // кровотечение: артериальные раны не сворачиваются, остальные постепенно затухают
         float sum = 0f;
         for (int i = 0; i < woundCount; i++) {
+            woundAge[i] += dt;
             if (!woundArterial[i]) woundRate[i] *= (float) Math.exp(-dt / 120f);
             sum += woundRate[i];
         }
@@ -193,15 +198,19 @@ public final class Mannequin {
         switch (state) {
             case HIT:
                 if (anim.finished()) {
-                    if (blood.incapacitated()) goDown(0.15f);
-                    else if (sitting || legWound || blood.blood <= 3600f) goSit();
+                    if (landed) {
+                        landed = false;
+                        if (blood.incapacitated()) goDown(0.3f);
+                        else { goSit(false); if (blood.blood > 4300f) getUpTimer = 2f + 2f * rnd.nextFloat(); }
+                    } else if (blood.incapacitated()) goDown(0.15f);
+                    else if (sitting || legWound || blood.blood <= 3600f) goSit(!sitting);
                     else goIdle();
                 }
                 break;
             case SIT:
+                if (sitEnter && anim.finished()) { sitEnter = false; anim.play(model.clip("GroundSit_Idle_Loop"), 0.2f, true); }
                 writheTimer -= dt;
-                if (writheTimer <= 0f && reactions) {
-                    // корчится: короткая реакция и обратно
+                if (writheTimer <= 0f && reactions && getUpTimer <= 0f) {
                     anim.play(model.clip(rnd.nextBoolean() ? "Hit_Stomach" : "Hit_Chest"), 0.2f, true);
                     state = HIT;
                     writheTimer = 2f + 2f * rnd.nextFloat();
@@ -209,14 +218,14 @@ public final class Mannequin {
                 if (getUpTimer > 0f) {
                     getUpTimer -= dt;
                     if (getUpTimer <= 0f) {
-                        anim.play(model.clip("Crouch_Idle_Loop"), 0.5f, true);
+                        anim.play(model.clip("GroundSit_Exit"), 0.1f, true);
                         state = RECOVER;
                         stateTime = 0f;
                     }
                 }
                 break;
             case RECOVER:
-                if (stateTime > 1.3f) goIdle();
+                if (anim.finished() || stateTime > 3f) goIdle();
                 break;
             case FLYING: {
                 vy -= 9.8f * dt;
@@ -225,11 +234,10 @@ public final class Mannequin {
                     y = GROUND;
                     vx = vz = vy = 0f;
                     fell = true;
-                    if (blood.incapacitated()) goDown(0.1f);
-                    else {
-                        goSit();
-                        if (blood.blood > 4300f) getUpTimer = 3f + 2f * rnd.nextFloat();
-                    }
+                    landed = true;
+                    anim.play(model.clip("LiftAir_Fall_Impact"), 0.05f, true);
+                    state = HIT;
+                    stateTime = 0f;
                 }
                 break;
             }
@@ -248,7 +256,7 @@ public final class Mannequin {
         blood.reset();
         state = IDLE;
         fell = false;
-        legWound = false; sitting = false;
+        legWound = false; sitting = false; landed = false; sitEnter = false;
         burst = 0f; getUpTimer = -1f;
         woundCount = 0; woundNext = 0;
         puddle = 0f;

@@ -20,7 +20,7 @@ public final class InputState {
     public volatile boolean placeRequest, launchRequest, armRequest, detonateRequest, continueRequest;
     public volatile float dThrottle, dYaw, dPitch, dRoll;     // стики дрона
     public volatile boolean droneArmed = false, osdFrozen = false;
-    public volatile float osdSpeed, osdAlt, osdDist, osdBatt = 1f, osdSignal = 1f, osdHeading, osdPitch, osdRoll, osdTime;
+    public volatile float osdSpeed, osdAlt, osdDist, osdBatt = 1f, osdSignal = 1f, osdHeading, osdPitch, osdRoll, osdTime, osdThrottle;
     public volatile String resultText = "";
     public volatile String hud = "";
     public volatile long hitUntilMs = 0;

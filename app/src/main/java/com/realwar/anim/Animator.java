@@ -15,6 +15,9 @@ public final class Animator {
     private final float[] qa, ta, qb, tb, local = new float[16], tmp = new float[16];
 
     private final float[] locals;
+    private float[] bind;                       // обратные матрицы привязки (для другой сетки)
+    private boolean limp = false;               // падение мешком: переходы с ускорением и запаздыванием конечностей
+    private final float[] limpExp;
 
     // оружие и IK обеих рук
     private boolean ikOn = false, ikReady = false;
@@ -42,11 +45,32 @@ public final class Animator {
         skin = new float[nb * 16];
         rows = new float[nb * 12];
         locals = new float[nb * 16];
+        bind = m.ibm;
+        limpExp = new float[nb];
+        for (int i = 0; i < nb; i++) {
+            String n = m.names[i];
+            boolean limb = n.contains("arm") || n.contains("hand") || n.equals("Head") || n.contains("neck") || n.contains("clavicle")
+                    || n.contains("thumb") || n.contains("index") || n.contains("middle") || n.contains("ring") || n.contains("pinky");
+            limpExp[i] = limb ? 3.4f : 1.9f;
+        }
         qa = new float[nb * 4]; ta = new float[nb * 3];
         qb = new float[nb * 4]; tb = new float[nb * 3];
     }
 
     public RwModel.Clip current() { return cur; }
+
+    /** Заменяет матрицы привязки (когда на скелет надета другая сетка, например солдат). */
+    public void setBind(float[] inverseBind) { bind = inverseBind; }
+
+    /**
+     * Падение мешком: из текущей позы в последнюю позу клипа (лёжа) с ускорением, как под силой тяжести;
+     * руки и голова запаздывают и «болтаются».
+     */
+    public void playLimp(RwModel.Clip c, float fallTime) {
+        prev = cur; tPrev = tCur; fade = 0f; fadeDur = fallTime;
+        cur = c; tCur = c.duration;
+        limp = prev != null;
+    }
 
     /** Помечает кость rootBone и всех её потомков как верх тела (для слоя). */
     public void setUpperMask(String rootBone) {
@@ -74,6 +98,7 @@ public final class Animator {
     /** Запускает клип. Если он уже играет и restart=false, ничего не меняется. */
     public void play(RwModel.Clip c, float fadeTime, boolean restart) {
         if (c == cur && !restart) return;
+        limp = false;
         if (cur != null && fadeTime > 0) {
             prev = cur;
             tPrev = tCur;
@@ -93,7 +118,7 @@ public final class Animator {
         if (prev != null) {
             tPrev += dt;
             fade += dt / fadeDur;
-            if (fade >= 1f) prev = null;
+            if (fade >= 1f) { prev = null; limp = false; }
         }
         if (upper != null) {
             tUpper += dt;
@@ -106,8 +131,9 @@ public final class Animator {
         model.pose(cur, tCur, qa, ta);
         if (prev != null) {
             model.pose(prev, tPrev, qb, tb);
-            float w = Math.min(fade, 1f);
+            float wBase = Math.min(fade, 1f);
             for (int i = 0; i < nb; i++) {
+                float w = limp ? (float) Math.pow(wBase, limpExp[i]) : wBase;
                 float x0 = qb[i * 4], y0 = qb[i * 4 + 1], z0 = qb[i * 4 + 2], w0 = qb[i * 4 + 3];
                 float x1 = qa[i * 4], y1 = qa[i * 4 + 1], z1 = qa[i * 4 + 2], w1 = qa[i * 4 + 3];
                 if (x0 * x1 + y0 * y1 + z0 * z1 + w0 * w1 < 0) { x0 = -x0; y0 = -y0; z0 = -z0; w0 = -w0; }
@@ -140,7 +166,7 @@ public final class Animator {
         }
         if (ikOn && ikReady) applyIK();
         for (int i = 0; i < nb; i++) {
-            M4.mul(tmp, 0, world, i * 16, model.ibm, i * 16);
+            M4.mul(tmp, 0, world, i * 16, bind, i * 16);
             System.arraycopy(tmp, 0, skin, i * 16, 16);
             for (int r = 0; r < 3; r++) {
                 rows[i * 12 + r * 4]     = tmp[r];

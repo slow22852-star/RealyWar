@@ -11,6 +11,7 @@ CLIPS = [
  "Pistol_Shoot","Pistol_Reload","Hit_Chest","Hit_Head","Hit_Shoulder_L","Hit_Shoulder_R","Hit_Stomach",
  "Death01","Death02","Roll","Jump_Start","Jump_Loop","Jump_Land","Interact","Dodge_Left","Dodge_Right","GroundSit_Idle_Loop",
  # UAL2
+ "LiftAir_Fall","LiftAir_Fall_Air_Loop","LiftAir_Fall_Impact","GroundSit_Enter","GroundSit_Exit","Crawl_Enter","Crawl_Exit",
  "Bandage_Loop","Hit_Knockback","Walk_Fwd_Loop","Walk_Bwd_Loop","Walk_L_Loop","Walk_R_Loop",
 ]
 FPS = 30

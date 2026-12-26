@@ -20,7 +20,7 @@ public final class SoundManager {
                     .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
                     .build();
             pool = new SoundPool.Builder().setMaxStreams(14).setAudioAttributes(aa).build();
-            String[] names = {"ak_shot", "dry_click", "reload", "hit", "fall", "step",
+            String[] names = {"ak_shot", "dry_click", "reload", "hit", "fall", "step1", "step2", "step3", "step4",
                     "explosion", "drone_loop", "nosignal", "beep"};
             for (String n : names) {
                 try {

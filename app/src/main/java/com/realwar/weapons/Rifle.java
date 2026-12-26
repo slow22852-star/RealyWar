@@ -6,7 +6,7 @@ import java.util.Random;
 public final class Rifle {
     public static final int MAG = 30, RESERVE = 150;
     public static final float FIRE_INTERVAL = 0.1f;   // 600 в/мин
-    public static final float RELOAD_TIME = 2.2f;
+    public static final float RELOAD_TIME = 2.0f;
 
     public int ammo = MAG, reserve = RESERVE;
     public boolean reloading = false;

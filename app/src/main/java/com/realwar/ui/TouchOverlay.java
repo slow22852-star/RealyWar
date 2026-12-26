@@ -63,9 +63,9 @@ public class TouchOverlay extends View {
 
     private void resetDroneSticks() {
         int w = getWidth(), h = getHeight();
-        lCx = lKx = 120 * dp; lCy = lKy = h - 110 * dp;
-        rCx = rKx = w - 120 * dp; rCy = rKy = h - 110 * dp;
-        input.dThrottle = input.dYaw = input.dPitch = input.dRoll = 0f;
+        lCx = 120 * dp; lCy = h - 120 * dp;
+        rCx = w - 120 * dp; rCy = h - 120 * dp;
+        input.dYaw = input.dPitch = input.dRoll = 0f;
     }
 
     private static boolean inCircle(float x, float y, float cx, float cy, float r) {
@@ -98,9 +98,8 @@ public class TouchOverlay extends View {
         if (mode == 1) {
             if (armBtn.contains(x, y)) { input.armRequest = true; return; }
             if (boomBtn.contains(x, y) && input.droneArmed) { input.detonateRequest = true; return; }
-            if (x < getWidth() / 2f) {
-                if (lPtr == -1) { lPtr = id; lCx = x; lCy = y; lKx = x; lKy = y; }
-            } else if (rPtr == -1) { rPtr = id; rCx = x; rCy = y; rKx = x; rKy = y; }
+            if (x < getWidth() / 2f) { if (lPtr == -1) { lPtr = id; moveDrone(true, x, y); } }
+            else if (rPtr == -1) { rPtr = id; moveDrone(false, x, y); }
             return;
         }
         // пехота
@@ -125,18 +124,7 @@ public class TouchOverlay extends View {
 
     private void move(int mode, int id, float x, float y) {
         if (mode == 1) {
-            float r = joyRadius();
-            if (id == lPtr) {
-                float dx = x - lCx, dy = y - lCy, d = (float) Math.sqrt(dx * dx + dy * dy);
-                if (d > r) { dx = dx / d * r; dy = dy / d * r; }
-                lKx = lCx + dx; lKy = lCy + dy;
-                input.dYaw = dx / r; input.dThrottle = -dy / r;
-            } else if (id == rPtr) {
-                float dx = x - rCx, dy = y - rCy, d = (float) Math.sqrt(dx * dx + dy * dy);
-                if (d > r) { dx = dx / d * r; dy = dy / d * r; }
-                rKx = rCx + dx; rKy = rCy + dy;
-                input.dRoll = dx / r; input.dPitch = -dy / r;
-            }
+            if (id == lPtr) moveDrone(true, x, y); else if (id == rPtr) moveDrone(false, x, y);
             return;
         }
         if (id == movePtr) updateJoy(x, y);
@@ -151,8 +139,18 @@ public class TouchOverlay extends View {
         if (id == movePtr) releaseJoy();
         if (id == lookPtr) lookPtr = -1;
         if (id == firePtr) { firePtr = -1; input.fire = false; }
-        if (id == lPtr) { lPtr = -1; lKx = lCx; lKy = lCy; input.dYaw = 0f; input.dThrottle = 0f; }
-        if (id == rPtr) { rPtr = -1; rKx = rCx; rKy = rCy; input.dRoll = 0f; input.dPitch = 0f; }
+        if (id == lPtr) { lPtr = -1; input.dYaw = 0f; }                       // газ остаётся где оставили
+        if (id == rPtr) { rPtr = -1; input.dRoll = 0f; input.dPitch = 0f; }
+    }
+
+    private float boxHalf() { return 64 * dp; }
+
+    private void moveDrone(boolean left, float x, float y) {
+        float hf = boxHalf();
+        float cx = left ? lCx : rCx, cy = left ? lCy : rCy;
+        float dx = Math.max(-1f, Math.min(1f, (x - cx) / hf)), dy = Math.max(-1f, Math.min(1f, (y - cy) / hf));
+        if (left) { input.dYaw = dx; input.dThrottle = 0.5f - dy * 0.5f; }
+        else { input.dRoll = dx; input.dPitch = -dy; }
     }
 
     private void updateJoy(float x, float y) {
@@ -263,13 +261,27 @@ public class TouchOverlay extends View {
         drawHud(c);
     }
 
-    private void stick(Canvas c, float cx, float cy, float kx, float ky) {
+    /** Квадратный «пульт»: рамка, перекрестие и квадратная рукоятка. vx вправо, vy вверх (-1..1). */
+    private void squareStick(Canvas c, float cx, float cy, float vx, float vy) {
+        float hf = boxHalf();
         paint.setStyle(Paint.Style.FILL);
-        paint.setColor(Color.argb(50, 255, 255, 255));
-        c.drawCircle(cx, cy, joyRadius(), paint);
-        paint.setColor(Color.argb(140, 255, 255, 255));
-        c.drawCircle(kx, ky, 26 * dp, paint);
+        paint.setColor(Color.argb(55, 255, 255, 255));
+        c.drawRect(cx - hf, cy - hf, cx + hf, cy + hf, paint);
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setStrokeWidth(2 * dp);
+        paint.setColor(Color.argb(190, 255, 255, 255));
+        c.drawRect(cx - hf, cy - hf, cx + hf, cy + hf, paint);
+        paint.setStrokeWidth(1 * dp);
+        paint.setColor(Color.argb(110, 255, 255, 255));
+        c.drawLine(cx - hf, cy, cx + hf, cy, paint);
+        c.drawLine(cx, cy - hf, cx, cy + hf, paint);
+        paint.setStyle(Paint.Style.FILL);
+        paint.setColor(Color.argb(230, 255, 255, 255));
+        float kx = cx + vx * hf, ky = cy - vy * hf, k = 14 * dp;
+        c.drawRect(kx - k, ky - k, kx + k, ky + k, paint);
     }
+
+    private boolean frozen0() { return input.osdFrozen; }
 
     private void drawFlight(Canvas c) {
         int w = getWidth(), h = getHeight();
@@ -277,7 +289,7 @@ public class TouchOverlay extends View {
         float sig = input.osdSignal;
 
         // помехи аналогового видео: растут при слабом сигнале
-        float noise = 0.05f + (1f - sig) * 0.9f;
+        float noise = frozen0() ? 0.95f : 0.05f + (1f - sig) * 0.9f;
         paint.setStyle(Paint.Style.FILL);
         int bars = (int) (6 + noise * 30);
         for (int i = 0; i < bars; i++) {
@@ -286,8 +298,11 @@ public class TouchOverlay extends View {
             c.drawRect(0, y, w, y + (1 + rnd.nextFloat() * 3) * dp, paint);
         }
 
-        stick(c, lCx, lCy, lKx, lKy);
-        stick(c, rCx, rCy, rKx, rKy);
+        boolean frozen = input.osdFrozen;
+        if (!frozen) {
+            squareStick(c, lCx, lCy, input.dYaw, (input.dThrottle - 0.5f) * 2f);
+            squareStick(c, rCx, rCy, input.dRoll, input.dPitch);
+        }
 
         // OSD
         paint.setTypeface(Typeface.MONOSPACE);
@@ -320,6 +335,7 @@ public class TouchOverlay extends View {
         c.drawText("SPD " + (int) input.osdSpeed + " км/ч", m, cy - 20 * dp, paint);
         c.drawText("ALT " + String.format(java.util.Locale.US, "%.1f", input.osdAlt) + " м", m, cy, paint);
         c.drawText("DIST " + (int) input.osdDist + " м", m, cy + 20 * dp, paint);
+        c.drawText("THR " + (int) (input.osdThrottle * 100) + "%", m, cy + 40 * dp, paint);
         int sec = (int) input.osdTime;
         c.drawText(String.format(java.util.Locale.US, "%02d:%02d", sec / 60, sec % 60), m, h - 120 * dp - 20 * dp, paint);
         paint.setTextAlign(Paint.Align.RIGHT);
@@ -344,10 +360,14 @@ public class TouchOverlay extends View {
         paint.setStyle(Paint.Style.FILL);
         c.drawRect(w - m - 68 * dp, 40 * dp, w - m - 68 * dp + 66 * dp * input.osdBatt, 48 * dp, paint);
 
+        if (frozen) {
+            paint.setColor(Color.argb(90, 0, 0, 0));
+            c.drawRect(0, 0, w, h, paint);
+        }
         paint.setTypeface(Typeface.DEFAULT);
         paint.setTextSize(13 * dp);
-        button(c, armBtn, input.droneArmed ? "ОТКЛЮЧИТЬ" : "ВЗВЕСТИ", input.droneArmed ? Color.argb(180, 60, 60, 60) : Color.argb(220, 200, 120, 20));
-        if (input.droneArmed) button(c, boomBtn, "ПОДРЫВ", Color.argb(220, 190, 40, 30));
+        if (!frozen) button(c, armBtn, input.droneArmed ? "ОТКЛЮЧИТЬ" : "ВЗВЕСТИ", input.droneArmed ? Color.argb(180, 60, 60, 60) : Color.argb(220, 200, 120, 20));
+        if (input.droneArmed && !frozen) button(c, boomBtn, "ПОДРЫВ", Color.argb(220, 190, 40, 30));
     }
 
     private void drawNoSignal(Canvas c) {

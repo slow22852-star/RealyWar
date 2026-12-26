@@ -10,6 +10,7 @@ import android.opengl.Matrix;
 
 import com.realwar.anim.Animator;
 import com.realwar.anim.RwModel;
+import com.realwar.anim.SoldierModel;
 import com.realwar.anim.StaticModel;
 import com.realwar.audio.SoundManager;
 import com.realwar.damage.BloodModel;
@@ -137,6 +138,43 @@ public class GameRenderer implements GLSurfaceView.Renderer {
             "  o = vec4(mix(col, uFog, f), 1.0);\n" +
             "}\n";
 
+    private static final String VS_SKINTEX =
+            "#version 300 es\n" +
+            "layout(location=0) in vec3 aPos;\n" +
+            "layout(location=1) in vec3 aNormal;\n" +
+            "layout(location=2) in vec4 aJoints;\n" +
+            "layout(location=3) in vec4 aWeights;\n" +
+            "layout(location=4) in vec2 aUV;\n" +
+            "uniform mat4 uMVP;\nuniform mat4 uModel;\nuniform vec4 uBones[195];\n" +
+            "out vec3 vN;\nout vec3 vW;\nout vec2 vUV;\n" +
+            "void main(){\n" +
+            "  vec3 p = vec3(0.0); vec3 n = vec3(0.0); vec4 hp = vec4(aPos, 1.0);\n" +
+            "  for (int i = 0; i < 4; i++) {\n" +
+            "    float w = aWeights[i]; if (w <= 0.0) continue;\n" +
+            "    int b = int(aJoints[i] + 0.5) * 3;\n" +
+            "    vec4 r0 = uBones[b]; vec4 r1 = uBones[b+1]; vec4 r2 = uBones[b+2];\n" +
+            "    p += w * vec3(dot(r0, hp), dot(r1, hp), dot(r2, hp));\n" +
+            "    n += w * vec3(dot(r0.xyz, aNormal), dot(r1.xyz, aNormal), dot(r2.xyz, aNormal));\n" +
+            "  }\n" +
+            "  vec4 w4 = uModel * vec4(p, 1.0);\n" +
+            "  vW = w4.xyz; vN = mat3(uModel) * n; vUV = aUV;\n" +
+            "  gl_Position = uMVP * vec4(p, 1.0);\n" +
+            "}\n";
+
+    private static final String FS_SKINTEX =
+            "#version 300 es\n" +
+            "precision highp float;\n" +
+            "in vec3 vN;\nin vec3 vW;\nin vec2 vUV;\n" +
+            "uniform sampler2D uTex;\nuniform vec4 uColor;\nuniform float uUseTex;\n" +
+            "uniform vec3 uFog;\nuniform vec3 uCam;\nout vec4 o;\n" +
+            "void main(){\n" +
+            "  vec3 n = normalize(vN);\n" +
+            "  float l = max(dot(n, normalize(vec3(0.4,0.8,0.3))), 0.0) * 0.6 + 0.45;\n" +
+            "  vec3 c = uUseTex > 0.5 ? texture(uTex, vUV).rgb : uColor.rgb;\n" +
+            "  float f = clamp((length(vW - uCam) - 40.0) / 80.0, 0.0, 1.0);\n" +
+            "  o = vec4(mix(c * l, uFog, f), 1.0);\n" +
+            "}\n";
+
     private static final float[] SKY = {0.62f, 0.72f, 0.82f};
     private static final String[] TEX_FILES = {"grass.jpg", "asphalt.jpg", "concrete.jpg", "brick.jpg", "ak47.jpg", "drone.jpg"};
     private static final float[] TEX_TILE = {0.25f, 0.25f, 0.5f, 0.5f, 1f, 1f};
@@ -182,6 +220,13 @@ public class GameRenderer implements GLSurfaceView.Renderer {
     private Prog pStatic, pSkin, pTex;
     private Mesh cube, disc;
     private SkinnedMesh skinMesh;
+    private Prog pSkinTex;
+    private TexSkinMesh soldierMesh;
+    private SoldierModel soldier;
+    private final int[] soldierTex = new int[24];
+    private float swayYaw, swayPitch, swayVYaw, swayVPitch, lookDYaw, lookDPitch;
+    private final float[] projVm = new float[16], swayM = new float[16], tmpM = new float[16], camF = new float[3], camU = new float[3], rv = new float[3];
+    private boolean pendingFx = false;
     private StaticMesh akMesh, droneMesh;
     private RwModel model;
     private Animator playerAnim;
@@ -229,6 +274,7 @@ public class GameRenderer implements GLSurfaceView.Renderer {
         pStatic = new Prog(VS_STATIC, FS, false);
         pSkin = new Prog(VS_SKIN, FS, true);
         pTex = new Prog(VS_TEX, FS_TEX, false);
+        pSkinTex = new Prog(VS_SKINTEX, FS_SKINTEX, true);
         cube = Mesh.cube();
         disc = Mesh.disc();
         loadTextures();
@@ -251,6 +297,17 @@ public class GameRenderer implements GLSurfaceView.Renderer {
         playerAnim.enableWeaponIK(0.02f, -0.035f, 0.22f);
         playerAnim.setIK(true);
 
+        soldierMesh = null; soldier = null;
+        try (InputStream is = ctx.getAssets().open("models/soldier.rwk")) {
+            soldier = SoldierModel.load(is);
+            soldierMesh = new TexSkinMesh(soldier, model.names);
+            for (int i = 0; i < soldier.parts.length; i++)
+                soldierTex[i] = soldier.parts[i].texture.isEmpty() ? 0 : loadTexFile(soldier.parts[i].texture);
+            playerAnim.setBind(soldier.ibm);
+        } catch (Exception e) {
+            soldierMesh = null; soldier = null;
+        }
+
         hitScan = new HitScan(model);
         mannequins.clear();
         for (int i = 0; i < world.mannequins.length; i++) {
@@ -265,6 +322,26 @@ public class GameRenderer implements GLSurfaceView.Renderer {
             return new StaticMesh(StaticModel.load(is));
         } catch (Exception e) {
             return null;
+        }
+    }
+
+    private int loadTexFile(String file) {
+        try (InputStream is = ctx.getAssets().open("textures/" + file)) {
+            Bitmap bmp = BitmapFactory.decodeStream(is);
+            if (bmp == null) return 0;
+            int[] id = new int[1];
+            GLES30.glGenTextures(1, id, 0);
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, id[0]);
+            GLUtils.texImage2D(GLES30.GL_TEXTURE_2D, 0, bmp, 0);
+            GLES30.glGenerateMipmap(GLES30.GL_TEXTURE_2D);
+            GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_REPEAT);
+            GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_REPEAT);
+            GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_LINEAR_MIPMAP_LINEAR);
+            GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_LINEAR);
+            bmp.recycle();
+            return id[0];
+        } catch (Exception e) {
+            return 0;
         }
     }
 
@@ -318,6 +395,7 @@ public class GameRenderer implements GLSurfaceView.Renderer {
             if (freezeT <= 0f) {
                 freezeT = -1f;
                 input.mode = 2;
+                if (pendingFx) { pendingFx = false; spawnBlastFx(); }
                 if (hissStream == 0) hissStream = sound.playLoop("nosignal", 0.5f, 1f);
             }
         }
@@ -405,6 +483,7 @@ public class GameRenderer implements GLSurfaceView.Renderer {
             input.launchRequest = false;
             if (input.mode == 0 && input.dronePlaced) {
                 input.mode = 1;
+                input.osdFrozen = false;
                 input.dThrottle = input.dYaw = input.dPitch = input.dRoll = 0f;
                 input.droneArmed = false;
                 drone.armed = false;
@@ -429,6 +508,7 @@ public class GameRenderer implements GLSurfaceView.Renderer {
             input.continueRequest = false;
             if (input.mode == 2) {
                 input.mode = 0;
+                input.osdFrozen = false;
                 sound.stop(hissStream); hissStream = 0;
             }
         }
@@ -439,6 +519,12 @@ public class GameRenderer implements GLSurfaceView.Renderer {
     private void updateInfantry(float dt, float[] look) {
         float s = input.sensitivity;
         player.update(dt, input.moveX, input.moveY, look[0] * s, look[1] * s, world);
+        lookDYaw = look[0] * s; lookDPitch = -look[1] * s;
+        // оружие отстаёт от поворота камеры и пружинит обратно
+        swayYaw += lookDYaw * 0.9f; swayPitch += lookDPitch * 0.9f;
+        swayVYaw += (-80f * swayYaw - 13f * swayVYaw) * dt; swayYaw += swayVYaw * dt;
+        swayVPitch += (-80f * swayPitch - 13f * swayVPitch) * dt; swayPitch += swayVPitch * dt;
+        swayYaw = Math.max(-0.22f, Math.min(0.22f, swayYaw)); swayPitch = Math.max(-0.22f, Math.min(0.22f, swayPitch));
 
         boolean weapon = input.slot == 0;
         rifle.adsWanted = weapon && input.ads && !rifle.reloading;
@@ -462,7 +548,7 @@ public class GameRenderer implements GLSurfaceView.Renderer {
         float mag = (float) Math.sqrt(input.moveX * input.moveX + input.moveY * input.moveY);
         if (mag > 0.15f) {
             stepTimer -= dt;
-            if (stepTimer <= 0f) { sound.play("step", 0.4f, 0.9f + rnd.nextFloat() * 0.2f); stepTimer = mag > 0.6f ? 0.33f : 0.5f; }
+            if (stepTimer <= 0f) { sound.play("step" + (1 + rnd.nextInt(4)), 0.75f, 0.96f + rnd.nextFloat() * 0.08f); stepTimer = mag > 0.6f ? 0.33f : 0.5f; }
         } else stepTimer = 0.1f;
     }
 
@@ -485,7 +571,7 @@ public class GameRenderer implements GLSurfaceView.Renderer {
 
     private void updateFlight(float dt) {
         float dz = 0.06f;
-        float thr = Math.abs(input.dThrottle) < dz ? 0f : input.dThrottle;
+        float thr = input.dThrottle;                      // 0..1, стик газа остаётся где оставили
         float yw = Math.abs(input.dYaw) < dz ? 0f : input.dYaw;
         float pt = Math.abs(input.dPitch) < dz ? 0f : input.dPitch;
         float rl = Math.abs(input.dRoll) < dz ? 0f : input.dRoll;
@@ -508,22 +594,25 @@ public class GameRenderer implements GLSurfaceView.Renderer {
         }
         if (drone.signal() < 0.02f) { endFlightNoBlast("СИГНАЛ ПОТЕРЯН\nДрон потерян"); return; }
 
-        // звук: темп растёт со скоростью
+        // звук моторов: темп растёт с газом и скоростью
         if (droneStream != 0) {
-            float rate = 0.7f + drone.speed() * 0.045f + Math.max(0f, thr) * 0.15f;
-            float vol = Math.min(1f, 0.45f + drone.speed() * 0.03f);
+            float rate = 0.6f + thr * 0.9f + drone.speed() * 0.02f;
+            float vol = Math.min(1f, 0.4f + thr * 0.4f + drone.speed() * 0.015f);
             sound.setLoop(droneStream, vol, rate);
         }
 
+        drone.camera(camF, camU);
+        drone.rotate(1f, 0f, 0f, rv);
         input.osdSpeed = drone.speed() * 3.6f;
         input.osdAlt = drone.y;
         input.osdDist = drone.distHome();
         input.osdBatt = drone.battery;
         input.osdSignal = drone.signal();
-        input.osdHeading = (float) Math.toDegrees(drone.yaw);
-        input.osdPitch = (float) Math.toDegrees(0.436f - drone.pitch);
-        input.osdRoll = (float) Math.toDegrees(drone.roll);
+        input.osdHeading = (float) Math.toDegrees(Math.atan2(camF[0], -camF[2]));
+        input.osdPitch = (float) Math.toDegrees(Math.asin(Math.max(-1f, Math.min(1f, camF[1]))));
+        input.osdRoll = (float) Math.toDegrees(-Math.asin(Math.max(-1f, Math.min(1f, rv[1]))));
         input.osdTime = drone.time;
+        input.osdThrottle = thr;
     }
 
     private boolean droneHitsMannequin() {
@@ -537,15 +626,9 @@ public class GameRenderer implements GLSurfaceView.Renderer {
     }
 
     private void flightCamera() {
-        float e = 0.436f - drone.pitch;               // камера дрона наклонена вверх на 25 градусов
-        float ce = (float) Math.cos(e), se = (float) Math.sin(e);
-        float fx = ce * (float) Math.sin(drone.yaw), fy = se, fz = -ce * (float) Math.cos(drone.yaw);
-        float rx = (float) Math.cos(drone.yaw), rz = (float) Math.sin(drone.yaw);
-        float ux = -rz * fy, uy = rz * fx - rx * fz, uz = rx * fy;   // right x forward
-        float cr = (float) Math.cos(drone.roll), sr = (float) Math.sin(drone.roll);
-        eyeX = drone.x + fx * 0.1f; eyeY = drone.y + 0.03f; eyeZ = drone.z + fz * 0.1f;
-        Matrix.setLookAtM(view, 0, eyeX, eyeY, eyeZ, eyeX + fx, eyeY + fy, eyeZ + fz,
-                cr * ux + sr * rx, cr * uy, cr * uz + sr * rz);
+        drone.camera(camF, camU);
+        eyeX = drone.x + camF[0] * 0.1f; eyeY = drone.y + camF[1] * 0.1f; eyeZ = drone.z + camF[2] * 0.1f;
+        Matrix.setLookAtM(view, 0, eyeX, eyeY, eyeZ, eyeX + camF[0], eyeY + camF[1], eyeZ + camF[2], camU[0], camU[1], camU[2]);
     }
 
     private void endFlightNoBlast(String text) {
@@ -562,12 +645,7 @@ public class GameRenderer implements GLSurfaceView.Renderer {
     private void explode(float x, float y, float z) {
         sound.stop(droneStream); droneStream = 0;
         sound.play("explosion", 1f, 1f);
-        blastT = 0f; blastX = x; blastY = y; blastZ = z;
-        if (y < 3f) addDecal(x, z, 1.4f, 1f);
-        for (int i = 0; i < 40; i++) {
-            float a = rnd.nextFloat() * 6.2832f, sp = 3f + rnd.nextFloat() * 6f;
-            particles.spawn(x, y + 0.2f, z, (float) Math.cos(a) * sp, 1f + rnd.nextFloat() * 5f, (float) Math.sin(a) * sp, 0.9f + rnd.nextFloat() * 0.6f, 0.12f, 2);
-        }
+        blastX = x; blastY = y; blastZ = z; pendingFx = true;      // огонь и дым появятся после «замёрзшего» кадра
         int killed = 0, wounded = 0;
         for (Mannequin mq : mannequins) {
             float cx = mq.x - x, cy = mq.y + 1.1f - y, cz = mq.z - z;
@@ -590,7 +668,7 @@ public class GameRenderer implements GLSurfaceView.Renderer {
         input.droneArmed = false;
         drone.armed = false;
         input.osdFrozen = true;
-        freezeT = 0.5f;
+        freezeT = 1.1f;
     }
 
     // ===================== мир =====================
@@ -628,6 +706,16 @@ public class GameRenderer implements GLSurfaceView.Renderer {
         particles.update(dt, 0.03f);
         for (int i = 0; i < particles.landCount; i++) addDecal(particles.landX[i], particles.landZ[i], 0.025f + rnd.nextFloat() * 0.03f, 0f);
         if (blastT >= 0f) { blastT += dt; if (blastT > 0.8f) blastT = -1f; }
+    }
+
+    private void spawnBlastFx() {
+        float x = blastX, y = blastY, z = blastZ;
+        blastT = 0f;
+        if (y < 3f) addDecal(x, z, 1.4f, 1f);
+        for (int i = 0; i < 40; i++) {
+            float a = rnd.nextFloat() * 6.2832f, sp = 3f + rnd.nextFloat() * 6f;
+            particles.spawn(x, y + 0.2f, z, (float) Math.cos(a) * sp, 1f + rnd.nextFloat() * 5f, (float) Math.sin(a) * sp, 0.9f + rnd.nextFloat() * 0.6f, 0.12f, 2);
+        }
     }
 
     private void addDecal(float x, float z, float r, float kind) {
@@ -734,6 +822,7 @@ public class GameRenderer implements GLSurfaceView.Renderer {
         setFrameUniforms(pStatic, eyeX, eyeY, eyeZ);
         setFrameUniforms(pSkin, eyeX, eyeY, eyeZ);
         setFrameUniforms(pTex, eyeX, eyeY, eyeZ);
+        setFrameUniforms(pSkinTex, eyeX, eyeY, eyeZ);
         boolean third = input.thirdPerson && mode == 0;
 
         Matrix.setIdentityM(base, 0);
@@ -774,6 +863,7 @@ public class GameRenderer implements GLSurfaceView.Renderer {
             drawSkinned(mq.anim, charM, MAN_MAIN, MAN_JOINT, false);
         }
         for (Mannequin mq : mannequins) drawBar(mq, eyeX, eyeZ);
+        drawWounds();
 
         // метки попаданий и частицы
         Matrix.setIdentityM(base, 0);
@@ -795,7 +885,7 @@ public class GameRenderer implements GLSurfaceView.Renderer {
         }
 
         // огненный шар взрыва
-        if (blastT >= 0f || freezeT > 0f) {
+        if (blastT >= 0f) {
             float t = Math.max(0f, blastT);
             float s = 0.7f + 5.5f * Math.min(1f, t / 0.25f);
             boolean hot = t < 0.25f;
@@ -813,7 +903,7 @@ public class GameRenderer implements GLSurfaceView.Renderer {
         if (input.dronePlaced && mode == 0 && droneMesh != null) {
             Matrix.setIdentityM(m2, 0);
             Matrix.translateM(m2, 0, drone.x, drone.y, drone.z);
-            Matrix.rotateM(m2, 0, (float) Math.toDegrees(Math.PI - drone.yaw), 0, 1, 0);
+            Matrix.rotateM(m2, 0, (float) Math.toDegrees(Math.PI - drone.heading()), 0, 1, 0);
             drawTex(droneMesh, 0, m2, TEX_DRONE);
         }
 
@@ -823,7 +913,7 @@ public class GameRenderer implements GLSurfaceView.Renderer {
             Matrix.setIdentityM(charM, 0);
             Matrix.translateM(charM, 0, player.x, 0, player.z);
             Matrix.rotateM(charM, 0, (float) Math.toDegrees(Math.PI - player.yaw), 0, 1, 0);
-            drawSkinned(playerAnim, charM, SOLDIER_MAIN, SOLDIER_JOINT, false);
+            drawSoldier(playerAnim, charM, false);
             if (input.slot == 0 && mode == 0) {
                 Matrix.multiplyMM(weaponM, 0, charM, 0, wm, 0);
                 drawAk(weaponM);
@@ -837,10 +927,12 @@ public class GameRenderer implements GLSurfaceView.Renderer {
     /** Вид от первого лица: руки и АК (или дрон в руках) поверх мира. */
     private void drawViewmodel() {
         GLES30.glClear(GLES30.GL_DEPTH_BUFFER_BIT);
-        curVP = proj;
+        Matrix.perspectiveM(projVm, 0, 62f, (float) surfW / surfH, 0.03f, 10f);
+        curVP = projVm;
         setFrameUniforms(pStatic, 0f, 0f, 0f);
         setFrameUniforms(pSkin, 0f, 0f, 0f);
         setFrameUniforms(pTex, 0f, 0f, 0f);
+        setFrameUniforms(pSkinTex, 0f, 0f, 0f);
         if (input.slot == 1) {
             if (!input.dronePlaced && droneMesh != null) {
                 Matrix.setIdentityM(m2, 0);
@@ -863,10 +955,20 @@ public class GameRenderer implements GLSurfaceView.Renderer {
         float sz = wm[2] * rs[0] + wm[6] * rs[1] + wm[10] * rs[2] + wm[14];
         float cxs = vm[0] * sx + vm[4] * sy + vm[8] * sz + vm[12];
         float cys = vm[1] * sx + vm[5] * sy + vm[9] * sz + vm[13];
+        float ads = rifle.ads;
+        float mv = (float) Math.sqrt(input.moveX * input.moveX + input.moveY * input.moveY);
+        float bobX = (float) Math.sin(time * 7f) * 0.004f * mv * (1f - ads);
+        float bobY = Math.abs((float) Math.sin(time * 7f)) * 0.006f * mv * (1f - ads);
         Matrix.setIdentityM(shiftT, 0);
-        Matrix.translateM(shiftT, 0, -cxs * rifle.ads, -cys * rifle.ads, 0f);
-        Matrix.multiplyMM(vmFinal, 0, shiftT, 0, vm, 0);
-        drawSkinned(playerAnim, vmFinal, SLEEVE, HAND, true);
+        // от бедра оружие поднято и выдвинуто в кадр; при прицеливании целик по центру на удобном расстоянии от глаза
+        Matrix.translateM(shiftT, 0, -cxs * ads + 0.03f * (1f - ads) + bobX, -cys * ads + 0.15f * (1f - ads) + bobY,
+                -0.12f * (1f - ads) - 0.16f * ads);
+        Matrix.multiplyMM(tmpM, 0, shiftT, 0, vm, 0);
+        Matrix.setIdentityM(swayM, 0);
+        Matrix.rotateM(swayM, 0, (float) Math.toDegrees(swayYaw), 0, 1, 0);
+        Matrix.rotateM(swayM, 0, (float) Math.toDegrees(-swayPitch), 1, 0, 0);
+        Matrix.multiplyMM(vmFinal, 0, swayM, 0, tmpM, 0);
+        drawSoldier(playerAnim, vmFinal, true);
         Matrix.multiplyMM(weaponM, 0, vmFinal, 0, wm, 0);
         drawAk(weaponM);
         if (muzzleTimer > 0f) drawFlash(weaponM);
@@ -900,6 +1002,24 @@ public class GameRenderer implements GLSurfaceView.Renderer {
         drawBox(parent, mz[0], mz[1], mz[2] + 0.06f, 0.18f, 0.02f, 0.14f, 1f, 0.85f, 0.35f, TestWorld.NONE, true);
         drawBox(parent, mz[0], mz[1], mz[2] + 0.06f, 0.02f, 0.18f, 0.14f, 1f, 0.85f, 0.35f, TestWorld.NONE, true);
         drawBox(parent, mz[0], mz[1], mz[2] + 0.05f, 0.06f, 0.06f, 0.10f, 1f, 1f, 0.9f, TestWorld.NONE, true);
+    }
+
+    /** Раны на теле: тёмное пятно в месте попадания и кровь, стекающая вниз по телу. */
+    private void drawWounds() {
+        Matrix.setIdentityM(base, 0);
+        for (Mannequin mq : mannequins) {
+            for (int w = 0; w < mq.woundCount; w++) {
+                mq.boneToWorld(mq.woundBone[w], mq.woundLocal[w * 3], mq.woundLocal[w * 3 + 1], mq.woundLocal[w * 3 + 2], tp);
+                float age = mq.woundAge[w];
+                float blob = 0.038f + 0.02f * Math.min(1f, age / 20f) + 0.012f * Math.min(1f, mq.woundRate[w] / 10f);
+                drawBox(base, tp[0], tp[1], tp[2], blob, blob, blob, 0.40f, 0.02f, 0.02f, TestWorld.NONE, true);
+                if (mq.woundRate[w] > 0.3f) {
+                    float len = Math.min(tp[1] - 0.03f, Math.min(0.75f, 0.10f + 0.16f * (float) Math.sqrt(age)));
+                    if (len > 0.03f)
+                        drawBox(base, tp[0], tp[1] - len / 2f, tp[2], 0.016f, len, 0.016f, 0.34f, 0.02f, 0.02f, TestWorld.NONE, true);
+                }
+            }
+        }
     }
 
     private void drawBar(Mannequin mq, float camX, float camZ) {
@@ -957,6 +1077,29 @@ public class GameRenderer implements GLSurfaceView.Renderer {
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, tex[texIdx]);
         GLES30.glDisable(GLES30.GL_CULL_FACE);
         mesh.draw(group);
+        GLES30.glEnable(GLES30.GL_CULL_FACE);
+    }
+
+    private void drawSoldier(Animator a, float[] model4, boolean armsOnly) {
+        if (soldierMesh == null) { drawSkinned(a, model4, SOLDIER_MAIN, SOLDIER_JOINT, armsOnly); return; }
+        GLES30.glUseProgram(pSkinTex.id);
+        Matrix.multiplyMM(mvp, 0, curVP, 0, model4, 0);
+        GLES30.glUniformMatrix4fv(pSkinTex.uMVP, 1, false, mvp, 0);
+        GLES30.glUniformMatrix4fv(pSkinTex.uModel, 1, false, model4, 0);
+        GLES30.glUniform4fv(pSkinTex.uBones, a.nb * 3, a.rows, 0);
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE0);
+        GLES30.glDisable(GLES30.GL_CULL_FACE);
+        for (int i = 0; i < soldierMesh.partCount; i++) {
+            if (soldierTex[i] != 0) {
+                GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, soldierTex[i]);
+                GLES30.glUniform1f(pSkinTex.uUseTex, 1f);
+            } else {
+                float[] c = soldier.parts[i].color;
+                GLES30.glUniform4f(pSkinTex.uColor, c[0], c[1], c[2], 1f);
+                GLES30.glUniform1f(pSkinTex.uUseTex, 0f);
+            }
+            if (armsOnly) soldierMesh.drawArms(i); else soldierMesh.draw(i);
+        }
         GLES30.glEnable(GLES30.GL_CULL_FACE);
     }
 
