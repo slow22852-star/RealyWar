@@ -59,6 +59,9 @@ public final class Animator {
 
     public RwModel.Clip current() { return cur; }
 
+    /** Фаза текущего зацикленного клипа 0..1. */
+    public float phase() { return (cur != null && cur.loop && cur.duration > 0f) ? (tCur % cur.duration) / cur.duration : 0f; }
+
     /** Заменяет матрицы привязки (когда на скелет надета другая сетка, например солдат). */
     public void setBind(float[] inverseBind) { bind = inverseBind; }
 
@@ -165,6 +168,10 @@ public final class Animator {
             }
         }
         if (ikOn && ikReady) applyIK();
+        finishSkin();
+    }
+
+    private void finishSkin() {
         for (int i = 0; i < nb; i++) {
             M4.mul(tmp, 0, world, i * 16, bind, i * 16);
             System.arraycopy(tmp, 0, skin, i * 16, 16);
@@ -175,6 +182,12 @@ public final class Animator {
                 rows[i * 12 + r * 4 + 3] = tmp[12 + r];
             }
         }
+    }
+
+    /** Принимает готовые мировые матрицы костей (например, от рэгдолла) и считает матрицы скиннинга. */
+    public void setExternalWorld(float[] w) {
+        System.arraycopy(w, 0, world, 0, nb * 16);
+        finishSkin();
     }
 
     // ====== Оружие и IK обеих рук ======

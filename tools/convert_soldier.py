@@ -137,7 +137,7 @@ def decode(g, Tm):
         if idx is not None and mp != 'ByPolygonVertex' : pass
         if idx is not None: i = idx[i]
         return arr[i]
-    key = {}; pos = []; nor = []; uv = []; tri = []; poly = []
+    key = {}; pos = []; nor = []; uv = []; tri = []; poly = []; src = []
     for k in range(len(PVI)):
         poly.append(k)
         if PVI[k] < 0:
@@ -145,15 +145,45 @@ def decode(g, Tm):
             for kk in poly:
                 v = int(cv[kk]); nn = fetch(N, 3, kk, v); tt = fetch(U, 2, kk, v)
                 kt = (v, tuple(np.round(nn, 3)), tuple(np.round(tt, 4)))
-                if kt not in key: key[kt] = len(pos); pos.append(V[v]); nor.append(nn); uv.append(tt)
+                if kt not in key: key[kt] = len(pos); pos.append(V[v]); nor.append(nn); uv.append(tt); src.append(v)
                 ids.append(key[kt])
             for a in range(1, len(ids) - 1): tri += [ids[0], ids[a], ids[a + 1]]
             poly = []
     pos = np.array(pos); nor = np.array(nor)
     pos = pos @ Tm[:3, :3].T + Tm[:3, 3]; nor = nor @ Tm[:3, :3].T
     nor /= np.maximum(np.linalg.norm(nor, axis=1, keepdims=True), 1e-9)
-    return pos, nor, np.array(uv), np.array(tri, np.int64)
+    return pos, nor, np.array(uv), np.array(tri, np.int64), np.array(src)
 
+
+import re
+def ual_of(n):
+    n = n.replace('mixamorig:', '')
+    base = {'Hips': 'pelvis', 'Spine': 'spine_01', 'Spine1': 'spine_02', 'Spine2': 'spine_03', 'Neck': 'neck_01', 'Neck1': 'neck_01', 'Head': 'Head', 'HeadTop_End': 'Head'}
+    if n in base: return base[n]
+    for sd, ud in (('Left', 'l'), ('Right', 'r')):
+        if n.startswith(sd):
+            r = n[len(sd):]
+            m = {'Shoulder': 'clavicle', 'Arm': 'upperarm', 'ForeArm': 'lowerarm', 'Hand': 'hand', 'UpLeg': 'thigh', 'Leg': 'calf', 'Foot': 'foot', 'ToeBase': 'ball', 'Toe_End': 'ball'}
+            if r in m: return m[r] + '_' + ud
+            mm = re.match(r'Hand(Thumb|Index|Middle|Ring|Pinky)(\d)', r)
+            if mm:
+                for k in (min(int(mm.group(2)), 3), 2, 1):
+                    nmx = '%s_%02d_%s' % (mm.group(1).lower(), k, ud)
+                    if nmx in bi: return nmx
+    return None
+def fbx_weights(skin_id, nsrc):
+    acc = [dict() for _ in range(nsrc)]
+    for a_, b_ in conns:
+        if b_ == skin_id and a_ in byid and byid[a_].name == 'Deformer':
+            cl_ = byid[a_]; idx = cl_.first('Indexes'); wts = cl_.first('Weights')
+            if idx is None or wts is None: continue
+            bone_model = [x for x, y in conns if y == a_ and x in byid and byid[x].name == 'Model']
+            if not bone_model: continue
+            un = ual_of(nm(bone_model[0]))
+            if un is None or un not in bi: continue
+            for vi, wv in zip(idx.props[0], wts.props[0]):
+                if vi < nsrc and wv > 0: acc[vi][bi[un]] = acc[vi].get(bi[un], 0) + float(wv)
+    return acc
 kd = cKDTree(UP)
 out = []; used = {}
 for gid, mid in geo2model.items():
@@ -166,18 +196,23 @@ for gid, mid in geo2model.items():
     mats = [a for a, b in conns if b == mid and a in byid and byid[a].name == 'Material']
     mn = nm(mats[0]) if mats else ''
     tex, col = MAT.get(mn, (None, (0.5, 0.5, 0.5)))
-    pos, nor, uv, tri = decode(byid[gid], Tm)
+    pos, nor, uv, tri, src = decode(byid[gid], Tm)
     pos = to_ual(pos); nor = nor @ Rm.T
+    nsrc = int(src.max()) + 1
+    fw = fbx_weights(skins[0], nsrc)
     dd, ii = kd.query(pos, k=4)
     q_ = 1.0 / (dd + 1e-4)
-    J = np.zeros((len(pos), 4), np.uint8); Wt = np.zeros((len(pos), 4), np.float32)
+    J = np.zeros((len(pos), 4), np.uint8); Wt = np.zeros((len(pos), 4), np.float32); nfall = 0
     for v in range(len(pos)):
-        acc = {}
-        for k in range(4):
-            for jn, wv in zip(UJ[ii[v, k]], UW[ii[v, k]]):
-                if wv > 0: acc[int(jn)] = acc.get(int(jn), 0) + q_[v, k] * wv
-        top = sorted(acc.items(), key=lambda kv: -kv[1])[:4]; s = sum(x[1] for x in top)
-        for t, (jn, wv) in enumerate(top): J[v, t] = jn; Wt[v, t] = wv / s
+        acc = dict(fw[src[v]])
+        if not acc:                      # нет весов в FBX: берём у ближайших вершин
+            nfall += 1
+            for k in range(4):
+                for jn, wv in zip(UJ[ii[v, k]], UW[ii[v, k]]):
+                    if wv > 0: acc[int(jn)] = acc.get(int(jn), 0) + q_[v, k] * wv
+        top = sorted(acc.items(), key=lambda kv: -kv[1])[:4]; s_ = sum(x[1] for x in top)
+        for t, (jn, wv) in enumerate(top): J[v, t] = jn; Wt[v, t] = wv / s_
+    print(f"   weights from FBX: {len(pos) - nfall}/{len(pos)}")
     if tex and tex not in used:
         raw = subprocess.run(['unzip', '-p', '/mnt/user-data/uploads/textures.zip', 'textures/' + tex], capture_output=True).stdout
         try:

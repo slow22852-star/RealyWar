@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Нарезка звуков АК и шагов из mp3 пользователя (только ходьба, бег не используется)."""
 import subprocess, numpy as np, wave, sys, os
-SR = 22050
+SR = 44100
 OUT = sys.argv[1]
 def load(p):
     raw = subprocess.run(['ffmpeg', '-v', 'error', '-i', p, '-f', 'f32le', '-ac', '1', '-ar', str(SR), '-'], capture_output=True).stdout
@@ -19,14 +19,9 @@ def cut(x, t0, t1, fin=0.004, fout=0.03):
     return s
 
 ak = load('/mnt/user-data/uploads/AK47-reload-and-shots.mp3')
-# одиночный выстрел (между выстрелами 0.33 с) + короткий синтетический хвост, чтобы не звучало обрубленно
-shot = cut(ak, 2.935, 3.255, fout=0.05)
-rng = np.random.default_rng(5)
-tail = rng.uniform(-1, 1, int(0.35 * SR)); a = np.exp(-2 * np.pi * 700 / SR); s = 0.0
-for i, v in enumerate(tail): s = (1 - a) * v + a * s; tail[i] = s
-tail *= np.exp(-np.arange(len(tail)) / SR / 0.1) * 0.10 * np.max(np.abs(shot))
-shot = np.concatenate([shot, np.zeros(0)]); out = np.zeros(len(shot) + len(tail)); out[:len(shot)] = shot; out[len(shot) - int(0.05 * SR):len(shot) - int(0.05 * SR) + len(tail)] += tail
-save('ak_shot', out, 0.95)
+# одиночный выстрел: чистый фрагмент оригинала без обработки (между выстрелами 0.33 с), только короткие края
+shot = cut(ak, 2.938, 3.262, fin=0.002, fout=0.02)
+save('ak_shot', shot, 0.97)
 # перезарядка: магазин вынут / вставлен / затвор; в начале пауза под анимацию
 rl = cut(ak, 0.35, 1.95, fout=0.06)
 save('reload', np.concatenate([np.zeros(int(0.2 * SR)), rl]), 0.9)

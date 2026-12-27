@@ -11,6 +11,7 @@ public final class Player {
     public float pitch = 0;
     public float walkPhase = 0;
     public float speedNorm = 0; // 0..1 для анимации
+    private float curSpeed = 0f;
 
     private final float[] tmp = new float[2];
 
@@ -24,9 +25,18 @@ public final class Player {
 
         float mag = (float) Math.sqrt(moveX * moveX + moveY * moveY);
         if (mag > 1f) { moveX /= mag; moveY /= mag; mag = 1f; }
-
-        float vx = (fx * moveY + rx * moveX) * WALK_SPEED;
-        float vz = (fz * moveY + rz * moveX) * WALK_SPEED;
+        // скорость соответствует походке (ходьба ~1.25 м/с, бег ~3 м/с), назад и боком медленнее
+        float target = 0f;
+        if (mag > 0.12f) {
+            target = mag > PlayerAnim.JOG_MAG ? 3.0f : 1.25f;
+            boolean backward = Math.abs(moveY) >= Math.abs(moveX) && moveY < 0f;
+            boolean strafe = Math.abs(moveX) > Math.abs(moveY);
+            if (backward) target *= 0.7f; else if (strafe) target *= 0.85f;
+        }
+        curSpeed += (target - curSpeed) * Math.min(1f, dt * 9f);
+        float inv = mag > 1e-3f ? 1f / mag : 0f;
+        float vx = (fx * moveY + rx * moveX) * inv * curSpeed;
+        float vz = (fz * moveY + rz * moveX) * inv * curSpeed;
 
         tmp[0] = x + vx * dt;
         tmp[1] = z + vz * dt;

@@ -17,6 +17,19 @@ public final class StaticModel {
 
     public Group[] groups;
 
+    /** Единичный квадрат в плоскости XY (для спрайтов: вспышка, дым, искры). */
+    public static StaticModel quad() {
+        StaticModel m = new StaticModel();
+        Group g = new Group();
+        g.name = "quad"; g.nv = 4; g.ni = 6;
+        g.pos = new float[]{-0.5f, -0.5f, 0, 0.5f, -0.5f, 0, 0.5f, 0.5f, 0, -0.5f, 0.5f, 0};
+        g.nor = new float[]{0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1};
+        g.uv = new float[]{0, 1, 1, 1, 1, 0, 0, 0};
+        g.idx = new short[]{0, 1, 2, 0, 2, 3};
+        m.groups = new Group[]{g};
+        return m;
+    }
+
     public Group group(String name) {
         for (Group g : groups) if (g.name.equals(name)) return g;
         return null;

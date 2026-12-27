@@ -28,6 +28,10 @@ public final class Mannequin {
     public float puddle = 0f;
     public boolean legWound = false;
     private boolean sitting = false, landed = false, sitEnter = false;
+    private Ragdoll rag = null;
+    private float lastDx = 0f, lastDz = -1f;
+
+    public boolean isRagdoll() { return rag != null; }
 
     // раны
     public final int[] woundBone = new int[MAX_WOUNDS];
@@ -88,15 +92,20 @@ public final class Mannequin {
     }
 
     /** Пуля. sev: множитель тяжести раны (бедро опаснее голени). */
-    public void hit(HitZone zone, int bone, float lx, float ly, float lz, float sev, boolean reactions) {
+    public void hit(HitZone zone, int bone, float lx, float ly, float lz, float sev, float dx, float dz, boolean reactions) {
         blood.register(zone, zone.instantMl);
+        lastDx = dx; lastDz = dz;
         boolean art = zone == HitZone.HEAD || zone == HitZone.NECK || sev >= 2f;
         addWound(bone, lx, ly, lz, zone.bleedMlSec * sev, art);
         if (zone == HitZone.L_LEG || zone == HitZone.R_LEG) legWound = true;
         if (zone == HitZone.HEAD || zone == HitZone.NECK) blood.fatal = true;
         if (!reactions || state == DOWN || state == FLYING) return;
 
-        if (blood.fatal) { goDown(0.05f); return; }
+        if (blood.fatal) {
+            float sp = zone == HitZone.HEAD ? 2.8f : 2.2f;
+            collapse(dx * sp, dz * sp, 0.7f);
+            return;
+        }
         burst += 1f;
         burstTimer = 0.8f;
         String clip;
@@ -114,14 +123,16 @@ public final class Mannequin {
         stateTime = 0f;
     }
 
-    /** Падение мешком: обмякшее тело, ускоренный провал и запаздывающие руки и голова. */
-    private void goDown(float fade) {
+    /** Смерть: никакой анимации, физический рэгдолл. Тело падает по направлению импульса (от выстрела или взрыва). */
+    private void collapse(float vx, float vz, float vUp) {
         state = DOWN;
         fell = true;
         stateTime = 0f;
         sitting = false;
-        anim.playLimp(model.clip(blood.last == HitZone.BACK ? "Death02" : "Death01"), fade < 0.2f ? 0.42f : 0.55f);
+        rag = new Ragdoll(model, anim.world, x, y, z, cosT, sinT, vx, vz, vUp, rnd);
     }
+
+    private void goDown(float fade) { collapse(lastDx * 1.2f, lastDz * 1.2f, 0.4f); }
 
     private void goSit(boolean enter) {
         sitting = true;
@@ -166,6 +177,13 @@ public final class Mannequin {
         if (legFrags >= 3) legWound = true;
         if (!shielded && d < 2.2f) { blood.fatal = true; blood.last = HitZone.CHEST; }
         float v = 11f * Math.max(0f, 1f - d / 9f) * (shielded ? 0.3f : 1f);
+        float inv2 = dh > 1e-3f ? 1f / dh : 0f;
+        lastDx = dx * inv2; lastDz = dz * inv2;
+        if (reactions && state != DOWN && blood.incapacitated()) {
+            float vv = Math.max(v, 3f);
+            collapse(lastDx * vv, lastDz * vv, 1.5f + 0.25f * vv);
+            return wounds;
+        }
         if (reactions && state != FLYING && v > 1.2f) {
             float inv = dh > 1e-3f ? 1f / dh : 0f;
             vx = dx * inv * v; vz = dz * inv * v; vy = 2.2f + 0.3f * v;
@@ -189,7 +207,7 @@ public final class Mannequin {
             if (!woundArterial[i]) woundRate[i] *= (float) Math.exp(-dt / 120f);
             sum += woundRate[i];
         }
-        blood.bleedRate = sum;
+        blood.bleedRate = Math.min(sum, 80f);
         blood.update(dt);
         burstTimer -= dt;
         if (burstTimer <= 0f) burst = 0f;
@@ -244,8 +262,8 @@ public final class Mannequin {
             default: break;
         }
         if (reactions && state != DOWN && state != FLYING && blood.incapacitated()) goDown(0.1f);
-        anim.update(dt);
-        anim.evaluate();
+        if (rag != null) { rag.step(dt); rag.writePose(anim); }
+        else { anim.update(dt); anim.evaluate(); }
 
         float lost = BloodModel.TOTAL - blood.blood;
         float target = lost < 80f ? 0f : 0.10f + 0.85f * (float) Math.sqrt(lost / 3000f);
@@ -256,7 +274,7 @@ public final class Mannequin {
         blood.reset();
         state = IDLE;
         fell = false;
-        legWound = false; sitting = false; landed = false; sitEnter = false;
+        legWound = false; sitting = false; landed = false; sitEnter = false; rag = null;
         burst = 0f; getUpTimer = -1f;
         woundCount = 0; woundNext = 0;
         puddle = 0f;

@@ -15,7 +15,7 @@ public final class TexSkinMesh {
     private final int armEbo[];
 
     private static boolean isArmBone(String n) {
-        return n.contains("upperarm") || n.contains("lowerarm") || n.startsWith("hand")
+        return n.contains("lowerarm") || n.startsWith("hand")
                 || n.contains("thumb") || n.contains("index") || n.contains("middle")
                 || n.contains("pinky") || n.contains("ring");
     }
