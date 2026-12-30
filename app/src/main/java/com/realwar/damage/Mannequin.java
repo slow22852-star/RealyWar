@@ -11,7 +11,7 @@ import java.util.Random;
  * Расчленения нет: только раны, отбрасывание и падение.
  */
 public final class Mannequin {
-    public static final int IDLE = 0, HIT = 1, SIT = 2, DOWN = 3, FLYING = 4, RECOVER = 5;
+    public static final int IDLE = 0, HIT = 1, SIT = 2, DOWN = 3, FLYING = 4, RECOVER = 5, HUNCH = 6, KNEEL = 7;
     public static final int MAX_WOUNDS = 24;
     public static final float GROUND = 0.02f;
 
@@ -29,6 +29,9 @@ public final class Mannequin {
     public boolean legWound = false;
     private boolean sitting = false, landed = false, sitEnter = false;
     private Ragdoll rag = null;
+    private float hunchAmt = 0f;
+    private boolean toKnees = false;
+    private int torsoHits = 0;
     private float lastDx = 0f, lastDz = -1f;
 
     public boolean isRagdoll() { return rag != null; }
@@ -102,8 +105,15 @@ public final class Mannequin {
         if (!reactions || state == DOWN || state == FLYING) return;
 
         if (blood.fatal) {
-            float sp = zone == HitZone.HEAD ? 2.8f : 2.2f;
-            collapse(dx * sp, dz * sp, 0.7f);
+            float sp = zone == HitZone.HEAD ? 1.3f : 0.9f;   // пуля не швыряет тело: оно просто обмякает
+            collapse(dx * sp, dz * sp, 0f);
+            return;
+        }
+        boolean torso = zone == HitZone.ABDOMEN || zone == HitZone.CHEST || zone == HitZone.BACK;
+        if (torso) torsoHits++;
+        if (state == KNEEL) { if (torso && torsoHits >= 3) fallForward(); return; }
+        if (state != SIT && torso && (zone == HitZone.ABDOMEN || torsoHits >= 2 || state == HUNCH)) {
+            startHunch(true);                                  // согнулся, держится за живот
             return;
         }
         burst += 1f;
@@ -132,7 +142,20 @@ public final class Mannequin {
         rag = new Ragdoll(model, anim.world, x, y, z, cosT, sinT, vx, vz, vUp, rnd);
     }
 
-    private void goDown(float fade) { collapse(lastDx * 1.2f, lastDz * 1.2f, 0.4f); }
+    private void goDown(float fade) { collapse(lastDx * 0.6f, lastDz * 0.6f, 0f); }
+
+    private void startHunch(boolean knees) {
+        boolean already = state == HUNCH;
+        state = HUNCH;
+        stateTime = 0f;
+        toKnees = toKnees || knees;
+        if (!already) anim.play(model.clip("Idle_Loop"), 0.2f, true);
+    }
+
+    /** Осел на колени и заваливается лицом вперёд. */
+    private void fallForward() {
+        collapse((float) Math.sin(yaw) * 0.8f, -(float) Math.cos(yaw) * 0.8f, 0f);
+    }
 
     private void goSit(boolean enter) {
         sitting = true;
@@ -176,12 +199,12 @@ public final class Mannequin {
         }
         if (legFrags >= 3) legWound = true;
         if (!shielded && d < 2.2f) { blood.fatal = true; blood.last = HitZone.CHEST; }
-        float v = 11f * Math.max(0f, 1f - d / 9f) * (shielded ? 0.3f : 1f);
+        float v = 8f * Math.max(0f, 1f - d / 9f) * (shielded ? 0.3f : 1f);
         float inv2 = dh > 1e-3f ? 1f / dh : 0f;
         lastDx = dx * inv2; lastDz = dz * inv2;
         if (reactions && state != DOWN && blood.incapacitated()) {
-            float vv = Math.max(v, 3f);
-            collapse(lastDx * vv, lastDz * vv, 1.5f + 0.25f * vv);
+            float vv = Math.max(2f, Math.min(v * 0.6f, 4.5f));       // взрыв толкает, но тело тяжёлое
+            collapse(lastDx * vv, lastDz * vv, 1.0f + 0.2f * vv);
             return wounds;
         }
         if (reactions && state != FLYING && v > 1.2f) {
@@ -259,9 +282,25 @@ public final class Mannequin {
                 }
                 break;
             }
+            case HUNCH:
+                if (stateTime > 1.7f) {
+                    if (toKnees || blood.blood <= 3600f) {
+                        state = KNEEL; stateTime = 0f;
+                        anim.play(model.clip("Crouch_Idle_Loop"), 0.7f, true);
+                    } else goIdle();
+                }
+                break;
+            case KNEEL:
+                if (stateTime > 2.0f && reactions) {
+                    fallForward();                       // тяжёлое ранение в корпус: заваливается лицом вперёд
+                }
+                break;
             default: break;
         }
-        if (reactions && state != DOWN && state != FLYING && blood.incapacitated()) goDown(0.1f);
+        boolean staged = (state == HUNCH || state == KNEEL) && blood.blood > 2000f;
+        if (reactions && state != DOWN && state != FLYING && !staged && blood.incapacitated()) goDown(0.1f);
+        hunchAmt += (((state == HUNCH || state == KNEEL) ? 1f : 0f) - hunchAmt) * Math.min(1f, dt * 6f);
+        anim.setHunch(state == DOWN ? 0f : hunchAmt);
         if (rag != null) { rag.step(dt); rag.writePose(anim); }
         else { anim.update(dt); anim.evaluate(); }
 
@@ -275,6 +314,7 @@ public final class Mannequin {
         state = IDLE;
         fell = false;
         legWound = false; sitting = false; landed = false; sitEnter = false; rag = null;
+        hunchAmt = 0f; toKnees = false; torsoHits = 0; anim.setHunch(0f);
         burst = 0f; getUpTimer = -1f;
         woundCount = 0; woundNext = 0;
         puddle = 0f;

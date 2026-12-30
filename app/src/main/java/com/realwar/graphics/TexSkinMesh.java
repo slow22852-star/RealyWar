@@ -15,7 +15,7 @@ public final class TexSkinMesh {
     private final int armEbo[];
 
     private static boolean isArmBone(String n) {
-        return n.contains("lowerarm") || n.startsWith("hand")
+        return n.contains("upperarm") || n.contains("lowerarm") || n.startsWith("hand")
                 || n.contains("thumb") || n.contains("index") || n.contains("middle")
                 || n.contains("pinky") || n.contains("ring");
     }
@@ -35,9 +35,9 @@ public final class TexSkinMesh {
             counts[pi] = p.ni;
             boolean[] vArm = new boolean[p.nv];
             for (int v = 0; v < p.nv; v++) {
-                int best = 0;
-                for (int k = 1; k < 4; k++) if (p.wts[v * 4 + k] > p.wts[v * 4 + best]) best = k;
-                vArm[v] = armBone[p.joints[v * 4 + best] & 0xFF];
+                float w = 0f;
+                for (int k = 0; k < 4; k++) if (armBone[p.joints[v * 4 + k] & 0xFF]) w += p.wts[v * 4 + k];
+                vArm[v] = w > 0.35f;
             }
             short[] arm = new short[p.ni];
             int an = 0;

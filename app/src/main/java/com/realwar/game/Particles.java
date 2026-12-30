@@ -34,7 +34,7 @@ public final class Particles {
                 vy[i] += 0.35f * dt; vx[i] += 0.6f * dt;
                 float k = 1f - 0.7f * dt; vx[i] *= k; vy[i] *= k; vz[i] *= k;
                 size[i] += grow[i] * dt;
-            } else if (t == 2) {                // пыль
+            } else if (t == 2 || t == 5) {                // пыль
                 vy[i] -= 1.5f * dt;
                 float k = 1f - 1.3f * dt; vx[i] *= k; vy[i] *= k; vz[i] *= k;
                 size[i] += grow[i] * dt;
@@ -42,7 +42,7 @@ public final class Particles {
                 vy[i] -= 9.8f * dt;
             }
             px[i] += vx[i] * dt; py[i] += vy[i] * dt; pz[i] += vz[i] * dt;
-            if (t == 2 || t == 3) {
+            if (t == 2 || t == 3 || t == 5) {
                 if (py[i] < 0.05f) { py[i] = 0.05f; vy[i] = Math.abs(vy[i]) * 0.2f; }
             } else if (py[i] <= groundY) {
                 if (life[i] > 0f && (t == 0 || t == 1) && landCount < landX.length) { landX[landCount] = px[i]; landZ[landCount] = pz[i]; landCount++; }

@@ -187,11 +187,12 @@ public class GameRenderer implements GLSurfaceView.Renderer {
             "}\n";
 
     private static final float[] SKY = {0.62f, 0.72f, 0.82f};
-    private static final String[] TEX_FILES = {"grass.jpg", "asphalt.jpg", "concrete.jpg", "brick.jpg", "ak47.jpg", "drone.jpg", "fx_flash.png", "fx_soft.png"};
-    private static final float[] TEX_TILE = {0.25f, 0.25f, 0.5f, 0.5f, 1f, 1f, 1f, 1f};
-    private static final int TEX_AK = 4, TEX_DRONE = 5, TEX_FLASH = 6, TEX_SOFT = 7;
+    private static final String[] TEX_FILES = {"grass.jpg", "asphalt.jpg", "concrete.jpg", "brick.jpg", "ak47.jpg", "drone.jpg", "fx_flash.png", "fx_soft.png",
+            "blood_splat0.png", "blood_splat1.png", "blood_splat2.png", "blood_splat3.png", "blood_pool.png"};
+    private static final float[] TEX_TILE = {0.25f, 0.25f, 0.5f, 0.5f, 1f, 1f, 1f, 1f, 1f, 1f, 1f, 1f, 1f};
+    private static final int TEX_AK = 4, TEX_DRONE = 5, TEX_FLASH = 6, TEX_SOFT = 7, TEX_SPLAT = 8, TEX_POOL = 12;
 
-    private static final int MAX_MARKS = 64, MAX_DECALS = 160;
+    private static final int MAX_MARKS = 64, MAX_DECALS = 220;
 
     private static final float[] MAN_MAIN = {0.62f, 0.64f, 0.66f};
     private static final float[] MAN_JOINT = {0.30f, 0.31f, 0.33f};
@@ -235,6 +236,8 @@ public class GameRenderer implements GLSurfaceView.Renderer {
     private StaticMesh quadMesh;
     private final float[] hipW = new float[16], adsW = new float[16], wic = new float[16], kickM = new float[16], vm2 = new float[16], wInv = new float[16];
     private float flashT = -1f, tiltNow = 0f;
+    private float shake = 0f, shakeT = 0f, kickRoll = 0f;
+    private final float[] decalRot = new float[MAX_DECALS];
     private int lastStepIdx = -1;
     private String lastLoco = "";
     private TexSkinMesh soldierMesh;
@@ -402,6 +405,8 @@ public class GameRenderer implements GLSurfaceView.Renderer {
         fpsTimer += dt; frames++;
         if (fpsTimer >= 0.5f) { fps = frames / fpsTimer; frames = 0; fpsTimer = 0f; }
 
+        shake *= (float) Math.exp(-dt * 9f);
+        shakeT += dt;
         if (input.resetRequest) { input.resetRequest = false; doReset(); }
         handleRequests();
 
@@ -598,15 +603,20 @@ public class GameRenderer implements GLSurfaceView.Renderer {
     private void infantryCamera() {
         float yawE = player.yaw + rifle.recoilYaw;
         float pitchE = Math.max(-1.45f, Math.min(1.45f, player.pitch + rifle.recoilPitch));
+        // тряска от выстрелов
+        yawE += (float) Math.sin(shakeT * 71f) * 0.008f * shake;
+        pitchE += (float) Math.sin(shakeT * 57f + 1.3f) * 0.008f * shake;
+        float roll = (float) Math.sin(shakeT * 43f) * 0.028f * shake;
+        float upx = (float) (Math.sin(roll) * Math.cos(yawE)), upy = (float) Math.cos(roll), upz = (float) (Math.sin(roll) * Math.sin(yawE));
         float cy = (float) Math.cos(pitchE), sy = (float) Math.sin(pitchE);
         dirX = cy * (float) Math.sin(yawE); dirY = sy; dirZ = -cy * (float) Math.cos(yawE);
         if (input.thirdPerson) {
             float tx = player.x, ty = 1.4f, tz = player.z;
             eyeX = tx - dirX * 3.0f; eyeY = Math.max(0.3f, ty - dirY * 3.0f + 0.4f); eyeZ = tz - dirZ * 3.0f;
-            Matrix.setLookAtM(view, 0, eyeX, eyeY, eyeZ, tx, ty, tz, 0, 1, 0);
+            Matrix.setLookAtM(view, 0, eyeX, eyeY, eyeZ, tx, ty, tz, upx, upy, upz);
         } else {
             eyeX = player.x; eyeY = 1.6f; eyeZ = player.z;
-            Matrix.setLookAtM(view, 0, eyeX, eyeY, eyeZ, eyeX + dirX, eyeY + dirY, eyeZ + dirZ, 0, 1, 0);
+            Matrix.setLookAtM(view, 0, eyeX, eyeY, eyeZ, eyeX + dirX, eyeY + dirY, eyeZ + dirZ, upx, upy, upz);
         }
     }
 
@@ -747,7 +757,8 @@ public class GameRenderer implements GLSurfaceView.Renderer {
             }
         }
         particles.update(dt, 0.03f);
-        for (int i = 0; i < particles.landCount; i++) addDecal(particles.landX[i], particles.landZ[i], 0.025f + rnd.nextFloat() * 0.03f, 0f);
+        for (int i = 0; i < particles.landCount; i++)
+            if (rnd.nextFloat() < 0.6f) addDecal(particles.landX[i], particles.landZ[i], 0.04f + rnd.nextFloat() * 0.07f, 0f);
         if (flashT > 0f) flashT -= dt;
     }
 
@@ -775,6 +786,7 @@ public class GameRenderer implements GLSurfaceView.Renderer {
     }
 
     private void addDecal(float x, float z, float r, float kind) {
+        decalRot[decalNext] = rnd.nextFloat() * 360f;
         decals[decalNext * 4] = x; decals[decalNext * 4 + 1] = z; decals[decalNext * 4 + 2] = r; decals[decalNext * 4 + 3] = kind;
         decalNext = (decalNext + 1) % MAX_DECALS;
         if (decalCount < MAX_DECALS) decalCount++;
@@ -812,6 +824,10 @@ public class GameRenderer implements GLSurfaceView.Renderer {
         float maxT = tWorld > 0f ? tWorld : 300f;
         HitScan.Hit h = hitScan.cast(mannequins, ox, oy, oz, dx, dy, dz, maxT);
         muzzleTimer = 0.05f;
+        shake = Math.min(1.2f, shake + 0.6f);
+        kickRoll = (rnd.nextFloat() - 0.5f) * 9f;
+        player.pitch = Math.min(1.4f, player.pitch + 0.0035f);        // ствол уводит вверх, надо компенсировать
+        player.yaw += (rnd.nextFloat() - 0.5f) * 0.006f;
         if (h != null) {
             h.m.hit(h.zone, h.bone, h.lx, h.ly, h.lz, h.sev, dx, dz, input.reactions);
             lastHit = h.m;
@@ -819,11 +835,20 @@ public class GameRenderer implements GLSurfaceView.Renderer {
             input.hitUntilMs = System.currentTimeMillis() + 160;
             addMark(h.px, h.py, h.pz, 1f);
             sound.play("hit", 0.8f, 0.9f + rnd.nextFloat() * 0.2f);
-            for (int i = 0; i < 10; i++) {
-                particles.spawn(h.px, h.py, h.pz,
-                        dx * 3f + (rnd.nextFloat() - 0.5f) * 1.4f,
-                        0.5f + rnd.nextFloat() * 1.0f,
-                        dz * 3f + (rnd.nextFloat() - 0.5f) * 1.4f, 0.5f, 0.014f, 0);
+            for (int i = 0; i < 4; i++) {                    // красный туман
+                float v = 0.4f + rnd.nextFloat() * 1.3f;
+                particles.spawn(h.px, h.py, h.pz, dx * v + (rnd.nextFloat() - 0.5f) * 0.5f, (rnd.nextFloat() - 0.3f) * 0.5f,
+                        dz * v + (rnd.nextFloat() - 0.5f) * 0.5f, 0.28f + rnd.nextFloat() * 0.25f, 0.10f, 5, 0.6f);
+            }
+            for (int i = 0; i < 18; i++) {                   // капли: в основном по ходу пули, часть назад
+                float dirS = i < 13 ? 1f : -0.45f, v = 1.2f + rnd.nextFloat() * 3.2f;
+                particles.spawn(h.px, h.py, h.pz, dx * dirS * v + (rnd.nextFloat() - 0.5f) * 1.5f, rnd.nextFloat() * 1.9f - 0.4f,
+                        dz * dirS * v + (rnd.nextFloat() - 0.5f) * 1.5f, 1.0f, 0.010f + rnd.nextFloat() * 0.012f, 0);
+            }
+            for (int i = 0; i < 2; i++) {                    // брызги на полу за целью
+                float d = 0.4f + rnd.nextFloat() * 1.3f;
+                addDecal(h.px + dx * d + (rnd.nextFloat() - 0.5f) * 0.3f, h.pz + dz * d + (rnd.nextFloat() - 0.5f) * 0.3f,
+                        0.12f + rnd.nextFloat() * 0.18f, 0f);
             }
         } else if (tWorld > 0f) {
             float hx = ox + dx * tWorld, hy = oy + dy * tWorld, hz = oz + dz * tWorld;
@@ -840,7 +865,7 @@ public class GameRenderer implements GLSurfaceView.Renderer {
         if (markCount < MAX_MARKS) markCount++;
     }
 
-    private static final String[] STATE = {"стоит", "реакция", "сидит, корчится", "лежит", "отброшен", "встаёт"};
+    private static final String[] STATE = {"стоит", "реакция", "сидит, корчится", "лежит", "отброшен", "встаёт", "держится за живот", "на коленях"};
 
     private void updateHud() {
         StringBuilder sb = new StringBuilder();
@@ -891,25 +916,19 @@ public class GameRenderer implements GLSurfaceView.Renderer {
             drawBox(base, b[0], b[9] + b[3] / 2f, b[1], b[2], b[3], b[4], b[5], b[6], b[7], (int) b[8], false);
         }
 
-        // следы на земле: кровь и копоть
+        // следы на земле: брызги крови и копоть
         for (int i = 0; i < decalCount; i++) {
             float r = decals[i * 4 + 2];
-            boolean scorch = decals[i * 4 + 3] > 0.5f;
-            Matrix.setIdentityM(m, 0);
-            Matrix.translateM(m, 0, decals[i * 4], scorch ? 0.024f : 0.026f, decals[i * 4 + 1]);
-            Matrix.scaleM(m, 0, r, 1f, r);
-            if (scorch) drawStatic(disc, m, 0.07f, 0.06f, 0.05f, true);
-            else drawStatic(disc, m, 0.33f, 0.02f, 0.02f, true);
+            if (decals[i * 4 + 3] > 0.5f)
+                drawFlat(TEX_SOFT, decals[i * 4], 0.024f, decals[i * 4 + 1], r * 2.8f, 0f, 0.03f, 0.025f, 0.02f, 0.85f);
+            else
+                drawFlat(TEX_SPLAT + (i % 4), decals[i * 4], 0.027f + (i % 9) * 0.0003f, decals[i * 4 + 1], r * 2f, decalRot[i], 1f, 1f, 1f, 0.95f);
         }
-
-        // лужи, манекены, полоски крови
+        // лужи с неровными краями
         for (Mannequin mq : mannequins) {
             if (mq.puddle > 0.12f) {
                 mq.boneToWorld(bPelvis, 0f, 0f, 0f, tp);
-                Matrix.setIdentityM(m, 0);
-                Matrix.translateM(m, 0, tp[0], 0.028f, tp[2]);
-                Matrix.scaleM(m, 0, mq.puddle, 1f, mq.puddle);
-                drawStatic(disc, m, 0.30f, 0.02f, 0.02f, true);
+                drawFlat(TEX_POOL, tp[0], 0.026f, tp[2], mq.puddle * 2.3f, (mq.id * 67) % 360, 1f, 1f, 1f, 0.95f);
             }
         }
         for (Mannequin mq : mannequins) {
@@ -924,15 +943,13 @@ public class GameRenderer implements GLSurfaceView.Renderer {
         // метки попаданий и частицы
         Matrix.setIdentityM(base, 0);
         for (int i = 0; i < markCount; i++) {
-            boolean body = marks[i * 4 + 3] > 0.5f;
-            float sz = body ? 0.06f : 0.05f;
-            if (body) drawBox(base, marks[i * 4], marks[i * 4 + 1], marks[i * 4 + 2], sz, sz, sz, 0.45f, 0.03f, 0.03f, TestWorld.NONE, true);
-            else drawBox(base, marks[i * 4], marks[i * 4 + 1], marks[i * 4 + 2], sz, sz, sz, 0.1f, 0.1f, 0.1f, TestWorld.NONE, true);
+            if (marks[i * 4 + 3] < 0.5f)
+                drawSprite(TEX_SOFT, marks[i * 4], marks[i * 4 + 1], marks[i * 4 + 2], 0.10f, 0.04f, 0.035f, 0.03f, 0.9f, false);
         }
         for (int i = 0; i < Particles.MAX; i++) {
             if (particles.life[i] <= 0f) continue;
             int t = particles.type[i];
-            if (t == 0 || t == 1) drawStreak(i);
+            if (t == 0 || t == 1) drawDroplet(i);
         }
         drawFxLayer();
 
@@ -977,31 +994,37 @@ public class GameRenderer implements GLSurfaceView.Renderer {
 
     // ===== эффекты =====
 
-    private void drawStreak(int i) {
-        float vx = particles.vx[i], vy = particles.vy[i], vz = particles.vz[i];
-        float sp = (float) Math.sqrt(vx * vx + vy * vy + vz * vz);
-        float len = Math.max(0.03f, Math.min(0.40f, sp * 0.05f));
-        Matrix.setIdentityM(m2, 0);
-        Matrix.translateM(m2, 0, particles.px[i], particles.py[i], particles.pz[i]);
-        if (sp > 1e-3f) {
-            float ang = (float) Math.toDegrees(Math.acos(Math.max(-1f, Math.min(1f, vy / sp))));
-            float ax = vz / sp, az = -vx / sp;
-            if (ax * ax + az * az > 1e-6f) Matrix.rotateM(m2, 0, ang, ax, 0f, az);
+    /** Капля крови: круглая, с коротким «хвостом» по скорости, чтобы выглядела как струя. */
+    private void drawDroplet(int i) {
+        float sz = particles.size[i] * 2.6f;
+        int tail = particles.type[i] == 0 ? 3 : 2;
+        for (int k = 0; k < tail; k++) {
+            float back = k * 0.011f;
+            drawSprite(TEX_SOFT, particles.px[i] - particles.vx[i] * back, particles.py[i] - particles.vy[i] * back,
+                    particles.pz[i] - particles.vz[i] * back, sz * (1f - k * 0.2f), 0.40f, 0.0f, 0.0f, 0.97f - k * 0.2f, false);
         }
-        Matrix.translateM(m2, 0, 0f, -len * 0.5f, 0f);
-        float th = particles.size[i];
-        Matrix.scaleM(m2, 0, th, len, th);
-        drawStaticMat(cube, m2, 0.48f, 0.02f, 0.02f, TestWorld.NONE, true);
+    }
+
+    /** Плоский спрайт на земле. */
+    private void drawFlat(int texIdx, float x, float y, float z, float size, float rotDeg, float r, float g, float b, float a) {
+        Matrix.setIdentityM(m2, 0);
+        Matrix.translateM(m2, 0, x, y, z);
+        Matrix.rotateM(m2, 0, rotDeg, 0, 1, 0);
+        Matrix.rotateM(m2, 0, -90f, 1, 0, 0);
+        Matrix.scaleM(m2, 0, size, size, 1f);
+        drawFxMat(m2, texIdx, r, g, b, a, false);
     }
 
     private void drawFxLayer() {
         for (int i = 0; i < Particles.MAX; i++) {
             if (particles.life[i] <= 0f) continue;
             int t = particles.type[i];
-            if (t != 2 && t != 3) continue;
+            if (t != 2 && t != 3 && t != 5) continue;
             float a = particles.life[i] / particles.life0[i], age = 1f - a;
             float fade = Math.min(1f, age * 6f) * Math.min(1f, a * 1.8f);
-            if (t == 3) {
+            if (t == 5) {
+                drawSprite(TEX_SOFT, particles.px[i], particles.py[i], particles.pz[i], particles.size[i], 0.36f, 0.0f, 0.0f, 0.7f * a, false);
+            } else if (t == 3) {
                 float c = 0.05f + 0.22f * age;
                 drawSprite(TEX_SOFT, particles.px[i], particles.py[i], particles.pz[i], particles.size[i], c, c * 0.95f, c * 0.9f, 0.8f * fade, false);
             } else {
@@ -1061,7 +1084,7 @@ public class GameRenderer implements GLSurfaceView.Renderer {
         if (input.slot == 1) {
             if (!input.dronePlaced && droneMesh != null) {
                 Matrix.setIdentityM(m2, 0);
-                Matrix.translateM(m2, 0, 0.14f, -0.17f + 0.005f * (float) Math.sin(time * 2f), -0.46f);
+                Matrix.translateM(m2, 0, 0.24f, -0.30f + 0.005f * (float) Math.sin(time * 2f), -0.68f);
                 Matrix.rotateM(m2, 0, 205f, 0, 1, 0);
                 Matrix.rotateM(m2, 0, 14f, 1, 0, 0);
                 drawTex(droneMesh, 0, m2, TEX_DRONE);
@@ -1084,8 +1107,9 @@ public class GameRenderer implements GLSurfaceView.Renderer {
         for (int i = 0; i < 16; i++) wic[i] = hipW[i] * (1f - ads) + adsW[i] * ads;
         // отдача и наклон при перезарядке в системе оружия
         Matrix.setIdentityM(kickM, 0);
-        Matrix.translateM(kickM, 0, 0f, 0f, -rifle.kick * 0.045f);
-        Matrix.rotateM(kickM, 0, (float) Math.toDegrees(-rifle.kick * 0.07f + tiltNow), 1, 0, 0);
+        Matrix.translateM(kickM, 0, 0f, rifle.kick * 0.006f, -rifle.kick * 0.075f);
+        Matrix.rotateM(kickM, 0, (float) Math.toDegrees(-rifle.kick * 0.12f * (1f - 0.5f * ads) + tiltNow), 1, 0, 0);
+        Matrix.rotateM(kickM, 0, kickRoll * rifle.kick, 0, 0, 1);
         Matrix.multiplyMM(tmpM, 0, wic, 0, kickM, 0);
         M4.invRigid(wInv, 0, wm, 0);
         Matrix.multiplyMM(vm2, 0, tmpM, 0, wInv, 0);      // модель -> камера
@@ -1142,19 +1166,22 @@ public class GameRenderer implements GLSurfaceView.Renderer {
         drawFxMat(m2, TEX_FLASH, 1f, 0.8f, 0.45f, f, true);
     }
 
-    /** Раны на теле: тёмное пятно в месте попадания и кровь, стекающая вниз по телу. */
+    /** Раны на теле: рваное пятно крови на поверхности в месте попадания. */
     private void drawWounds() {
-        Matrix.setIdentityM(base, 0);
         for (Mannequin mq : mannequins) {
             for (int w = 0; w < mq.woundCount; w++) {
                 mq.boneToWorld(mq.woundBone[w], mq.woundLocal[w * 3], mq.woundLocal[w * 3 + 1], mq.woundLocal[w * 3 + 2], tp);
-                float age = mq.woundAge[w];
-                float blob = 0.038f + 0.02f * Math.min(1f, age / 20f) + 0.012f * Math.min(1f, mq.woundRate[w] / 10f);
-                drawBox(base, tp[0], tp[1], tp[2], blob, blob, blob, 0.40f, 0.02f, 0.02f, TestWorld.NONE, true);
-                if (mq.woundRate[w] > 0.3f) {
-                    float len = Math.min(tp[1] - 0.03f, Math.min(0.75f, 0.10f + 0.16f * (float) Math.sqrt(age)));
-                    if (len > 0.03f)
-                        drawBox(base, tp[0], tp[1] - len / 2f, tp[2], 0.016f, len, 0.016f, 0.34f, 0.02f, 0.02f, TestWorld.NONE, true);
+                float dx = eyeX - tp[0], dy = eyeY - tp[1], dz = eyeZ - tp[2];
+                float l = (float) Math.sqrt(dx * dx + dy * dy + dz * dz);
+                if (l < 0.05f || l > 45f) continue;
+                float push = 0.06f / l;
+                float size = 0.11f + 0.09f * Math.min(1f, mq.woundAge[w] / 6f);
+                drawSprite(TEX_SPLAT + (w % 4), tp[0] + dx * push, tp[1] + dy * push, tp[2] + dz * push, size, 1f, 1f, 1f, 0.95f, false);
+                // потёк под раной
+                if (mq.woundAge[w] > 0.6f && mq.state != Mannequin.DOWN) {
+                    float len = Math.min(0.30f, mq.woundAge[w] * 0.05f);
+                    for (float d = 0.05f; d < len; d += 0.035f)
+                        drawSprite(TEX_SOFT, tp[0] + dx * push, tp[1] + dy * push - d, tp[2] + dz * push, 0.05f * (1f - d), 0.33f, 0f, 0f, 0.9f, false);
                 }
             }
         }

@@ -27,12 +27,13 @@ public final class HitScan {
 
     private final List<Cap> caps = new ArrayList<>();
     private final RwModel model;
-    private final int bPelvis, bSpine3, bThighL, bThighR, bHead, bNeck;
+    private final int bPelvis, bSpine2, bSpine3, bThighL, bThighR, bHead, bNeck;
 
     public HitScan(RwModel model) {
         this.model = model;
         bPelvis = model.bone("pelvis");
         bSpine3 = model.bone("spine_03");
+        bSpine2 = model.bone("spine_02");
         bThighL = model.bone("thigh_l");
         bThighR = model.bone("thigh_r");
         bHead = model.bone("Head");
@@ -129,6 +130,12 @@ public final class HitScan {
                 float hx = o[0] + d[0] * t, hy = o[1] + d[1] * t, hz = o[2] + d[2] * t;
                 HitZone zone = c.zone;
                 if (c.torso) {
+                    // грудь или живот: по положению вдоль позвоночника (работает в любой позе)
+                    int pv = bPelvis * 16, s2 = bSpine2 * 16, s3 = bSpine3 * 16;
+                    float ax = w[s3 + 12] - w[pv + 12], ay = w[s3 + 13] - w[pv + 13], az = w[s3 + 14] - w[pv + 14];
+                    float sh = (hx - w[pv + 12]) * ax + (hy - w[pv + 13]) * ay + (hz - w[pv + 14]) * az;
+                    float bnd = (w[s2 + 12] - w[pv + 12]) * ax + (w[s2 + 13] - w[pv + 13]) * ay + (w[s2 + 14] - w[pv + 14]) * az;
+                    zone = sh > bnd ? HitZone.CHEST : HitZone.ABDOMEN;
                     float side = (hx - axisPt[0]) * fwd[0] + (hy - axisPt[1]) * fwd[1] + (hz - axisPt[2]) * fwd[2];
                     if (side < 0) zone = HitZone.BACK;
                 }

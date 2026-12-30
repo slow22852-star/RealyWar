@@ -26,8 +26,8 @@ public final class Rifle {
         ammo--;
         cooldown = FIRE_INTERVAL;
         float k = adsWanted ? 0.65f : 1f;
-        recoilPitch += (0.012f + Math.min(heat, 10f) * 0.0010f + rnd.nextFloat() * 0.003f) * k;
-        recoilYaw += ((float) Math.sin(heat * 0.7f) * 0.004f + (rnd.nextFloat() - 0.5f) * 0.004f) * k;
+        recoilPitch += (0.024f + Math.min(heat, 10f) * 0.0018f + rnd.nextFloat() * 0.006f) * k;
+        recoilYaw += ((float) Math.sin(heat * 0.7f) * 0.008f + (rnd.nextFloat() - 0.5f) * 0.012f) * k;
         kick = 1f;
         heat += 1f;
         return 1;
@@ -60,7 +60,7 @@ public final class Rifle {
         ads += (target - ads) * Math.min(1f, dt * 12f);
         recoilPitch -= recoilPitch * Math.min(1f, dt * (firing ? 2.5f : 8f));
         recoilYaw -= recoilYaw * Math.min(1f, dt * (firing ? 2.5f : 8f));
-        kick = Math.max(0f, kick - dt * 10f);
+        kick = Math.max(0f, kick - dt * 8f);
         if (!firing) heat = Math.max(0f, heat - dt * 10f);
     }
 

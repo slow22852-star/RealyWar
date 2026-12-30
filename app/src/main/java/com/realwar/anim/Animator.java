@@ -168,6 +168,7 @@ public final class Animator {
             }
         }
         if (ikOn && ikReady) applyIK();
+        if (hunch > 0.001f) applyHunch();
         finishSkin();
     }
 
@@ -228,6 +229,51 @@ public final class Animator {
     }
 
     public void setIK(boolean on) { ikOn = on; }
+
+    private float hunch = 0f;
+    private boolean[][] hunchDesc;
+    private int[] hunchBones;
+
+    /** 0..1: согнуться вперёд и прижать руки к животу (ранение в корпус). */
+    public void setHunch(float a) { hunch = a; }
+
+    private void applyHunch() {
+        if (hunchBones == null) {
+            hunchBones = new int[]{model.bone("spine_01"), model.bone("spine_02"), model.bone("spine_03"), model.bone("neck_01")};
+            hunchDesc = new boolean[hunchBones.length][];
+            for (int i = 0; i < hunchBones.length; i++) hunchDesc[i] = descendants(hunchBones[i]);
+            bUpR = model.bone("upperarm_r"); bLoR = model.bone("lowerarm_r"); bHandR = model.bone("hand_r");
+            bUpL = model.bone("upperarm_l"); bLoL = model.bone("lowerarm_l"); bHandL = model.bone("hand_l");
+            if (descL == null) { descL = descendants(bHandL); descR = descendants(bHandR); }
+        }
+        float[] angle = {0.22f, 0.24f, 0.20f, 0.18f};
+        for (int k = 0; k < hunchBones.length; k++) {
+            int b = hunchBones[k] * 16;
+            float c = (float) Math.cos(angle[k] * hunch), s = (float) Math.sin(angle[k] * hunch);
+            for (int col = 0; col < 3; col++) {                     // поворот вокруг оси X модели: вперёд
+                float y = world[b + col * 4 + 1], z = world[b + col * 4 + 2];
+                world[b + col * 4 + 1] = c * y - s * z;
+                world[b + col * 4 + 2] = s * y + c * z;
+            }
+            for (int i = 0; i < nb; i++) {
+                if (!hunchDesc[k][i]) continue;
+                M4.mul(wTmp, 0, world, model.parent[i] * 16, locals, i * 16);
+                System.arraycopy(wTmp, 0, world, i * 16, 16);
+            }
+        }
+        int pv = model.bone("pelvis") * 16;
+        float px = world[pv + 12], py = world[pv + 13], pz = world[pv + 14];
+        for (int side = 0; side < 2; side++) {
+            int up = side == 0 ? bUpL : bUpR, lo = side == 0 ? bLoL : bLoR, hand = side == 0 ? bHandL : bHandR;
+            int hh = hand * 16;
+            float[] rot = new float[9];
+            for (int r = 0; r < 3; r++) for (int c = 0; c < 3; c++) rot[r * 3 + c] = world[hh + c * 4 + r];
+            float tx = px + (side == 0 ? 0.07f : -0.07f), ty = py + 0.14f, tz = pz + 0.20f;
+            float cx = world[hh + 12], cy = world[hh + 13], cz = world[hh + 14];
+            solveArm(up, lo, hand, side == 0 ? descL : descR,
+                    cx + (tx - cx) * hunch, cy + (ty - cy) * hunch, cz + (tz - cz) * hunch, rot);
+        }
+    }
 
     /** ads 0..1 (оружие к глазу), back = отдача назад (м), pitch = подъём ствола (рад, + вниз). */
     public void setWeaponPose(float ads, float back, float pitch) { wAds = ads; wBack = back; wPitch = pitch; }

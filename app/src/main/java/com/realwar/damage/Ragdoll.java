@@ -32,7 +32,8 @@ public final class Ragdoll {
     private final List<Float> lens = new ArrayList<>();
     private final float cosT, sinT, ox, oy, oz;
     private int iPelvis, iThL, iThR, iSp3, iCalfL, iCalfR, iElbL, iElbR, iClL, iClR;
-    private float sleepT = 0f;
+    private float sleepT = 0f, age = 0f;
+    private final List<float[]> soft = new ArrayList<>();   // {a, b, длина, жёсткость, только-минимум}
     public boolean asleep = false;
     private final float[] tmp = new float[16], tmp2 = new float[16];
 
@@ -79,6 +80,15 @@ public final class Ragdoll {
                 {"spine_01", "thigh_l"}, {"spine_01", "thigh_r"}, {"spine_02", "clavicle_l"}, {"spine_02", "clavicle_r"},
                 {"neck_01", "clavicle_l"}, {"neck_01", "clavicle_r"}, {"Head", "spine_03"}, {"spine_03", "upperarm_l"}, {"spine_03", "upperarm_r"}};
         for (String[] b : braces) addCon(indexOf(b[0]), indexOf(b[1]));
+        // остаточный тонус мышц и суставные пределы: тело не складывается в ком и не болтается как пустое
+        addSoft("spine_02", "thigh_l", 0.10f); addSoft("spine_02", "thigh_r", 0.10f);
+        addSoft("Head", "spine_01", 0.12f);
+        addSoft("upperarm_l", "hand_l", 0.03f); addSoft("upperarm_r", "hand_r", 0.03f);
+        addSoft("thigh_l", "foot_l", 0.04f); addSoft("thigh_r", "foot_r", 0.04f);
+        addMin("Head", "pelvis", 0.75f); addMin("spine_03", "calf_l", 0.55f); addMin("spine_03", "calf_r", 0.55f);
+        addMin("thigh_l", "foot_l", 0.55f); addMin("thigh_r", "foot_r", 0.55f);
+        addMin("hand_l", "spine_02", 0.45f); addMin("hand_r", "spine_02", 0.45f);
+        addMin("calf_l", "calf_r", 0.6f); addMin("foot_l", "foot_r", 0.6f);
 
         // начальная скорость: верх тела получает больше, ноги отстают, тело опрокидывается
         float dt0 = 1f / 60f;
@@ -98,6 +108,36 @@ public final class Ragdoll {
         throw new IllegalArgumentException(name);
     }
 
+    private float restLen(int a, int b) {
+        float dx = p[a * 3] - p[b * 3], dy = p[a * 3 + 1] - p[b * 3 + 1], dz = p[a * 3 + 2] - p[b * 3 + 2];
+        return (float) Math.sqrt(dx * dx + dy * dy + dz * dz);
+    }
+
+    private void addSoft(String a, String b, float stiff) {
+        int i = indexOf(a), j = indexOf(b);
+        soft.add(new float[]{i, j, restLen(i, j), stiff, 0f});
+    }
+
+    private void addMin(String a, String b, float frac) {
+        int i = indexOf(a), j = indexOf(b);
+        soft.add(new float[]{i, j, restLen(i, j) * frac, 0.5f, 1f});
+    }
+
+    private void softConstraints() {
+        float tone = Math.max(0.15f, 1f - age / 1.2f);      // тонус уходит за секунду
+        for (float[] c : soft) {
+            int a = (int) c[0] * 3, b = (int) c[1] * 3;
+            float dx = p[b] - p[a], dy = p[b + 1] - p[a + 1], dz = p[b + 2] - p[a + 2];
+            float d = (float) Math.sqrt(dx * dx + dy * dy + dz * dz);
+            if (d < 1e-6f) continue;
+            boolean min = c[4] > 0.5f;
+            if (min && d >= c[2]) continue;
+            float k = (d - c[2]) / d * 0.5f * (min ? c[3] : c[3] * tone);
+            p[a] += dx * k; p[a + 1] += dy * k; p[a + 2] += dz * k;
+            p[b] -= dx * k; p[b + 1] -= dy * k; p[b + 2] -= dz * k;
+        }
+    }
+
     private void addCon(int a, int b) {
         cons.add(new int[]{a, b});
         float dx = p[a * 3] - p[b * 3], dy = p[a * 3 + 1] - p[b * 3 + 1], dz = p[a * 3 + 2] - p[b * 3 + 2];
@@ -107,14 +147,17 @@ public final class Ragdoll {
     /** Шаг физики. */
     public void step(float dt) {
         if (asleep) return;
-        int sub = 2;
+        int sub = 3;
         float h = dt / sub;
+        age += dt;
+        float vmax = 4.5f * h;
         float moved = 0f;
         for (int s = 0; s < sub; s++) {
             for (int i = 0; i < n * 3; i++) {
                 float cur = p[i];
-                float damp = 0.992f;
-                p[i] = cur + (cur - pp[i]) * damp + ((i % 3 == 1) ? G * h * h : 0f);
+                float v = (cur - pp[i]) * 0.985f;                  // вязкое затухание: тело тяжёлое
+                v = Math.max(-vmax, Math.min(vmax, v));
+                p[i] = cur + v + ((i % 3 == 1) ? G * h * h : 0f);
                 pp[i] = cur;
             }
             for (int it = 0; it < 10; it++) {
@@ -128,6 +171,7 @@ public final class Ragdoll {
                     p[a] += dx * k; p[a + 1] += dy * k; p[a + 2] += dz * k;
                     p[b] -= dx * k; p[b + 1] -= dy * k; p[b + 2] -= dz * k;
                 }
+                if (it % 3 == 0) softConstraints();
                 limits();
                 ground();
             }
@@ -142,10 +186,10 @@ public final class Ragdoll {
             float gy = oy + r;
             if (p[i * 3 + 1] < gy) {
                 p[i * 3 + 1] = gy;
-                // трение: гасим горизонтальную скорость
-                pp[i * 3] = p[i * 3] - (p[i * 3] - pp[i * 3]) * 0.55f;
-                pp[i * 3 + 2] = p[i * 3 + 2] - (p[i * 3 + 2] - pp[i * 3 + 2]) * 0.55f;
-                if (pp[i * 3 + 1] < gy) pp[i * 3 + 1] = gy;
+                // сильное трение и никакого отскока: тело «прилипает» к земле
+                pp[i * 3] = p[i * 3] - (p[i * 3] - pp[i * 3]) * 0.35f;
+                pp[i * 3 + 2] = p[i * 3 + 2] - (p[i * 3 + 2] - pp[i * 3 + 2]) * 0.35f;
+                pp[i * 3 + 1] = gy;
             }
         }
     }
